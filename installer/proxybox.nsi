@@ -148,6 +148,7 @@ Section Install
   SetOutPath "$INSTDIR\binaries"
   File "${PAYLOAD}\LICENSE-sing-box.txt"
   File "${PAYLOAD}\LICENSE-browser-icons.txt"
+  File "${PAYLOAD}\notification-logo.png"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -274,6 +275,7 @@ Section Uninstall
   Delete "$INSTDIR\sing-box.exe"
   Delete "$INSTDIR\binaries\LICENSE-sing-box.txt"
   Delete "$INSTDIR\binaries\LICENSE-browser-icons.txt"
+  Delete "$INSTDIR\binaries\notification-logo.png"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR\binaries"
   RMDir "$INSTDIR"

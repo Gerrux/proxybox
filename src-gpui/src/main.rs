@@ -21,6 +21,8 @@ mod journal;
 mod layout;
 mod map;
 #[cfg(windows)]
+mod notifications;
+#[cfg(windows)]
 mod network;
 #[cfg(windows)]
 mod network_controls;
@@ -609,6 +611,25 @@ fn main() {
                         tray::hide(w)
                     } else {
                         tray::raise(w)
+                    }
+                });
+            }
+            #[cfg(all(windows, debug_assertions))]
+            if demo && let Some(kind) = notifications::preview_kind() {
+                let _ = main.update(cx, |s, _, cx| {
+                    if let Some(status) = &s.status {
+                        let notice = notifications::Notice::new(kind, status.lang, status.profile.as_deref());
+                        match notifications::Presented::show(&notice, "proxybox-preview", &s.events) {
+                            Ok(Some(toast)) => {
+                                eprintln!("Показано системное уведомление ProxyBox");
+                                cx.spawn(async move |_, cx| {
+                                    cx.background_executor().timer(Duration::from_secs(10)).await;
+                                    drop(toast);
+                                }).detach();
+                            }
+                            Ok(None) => eprintln!("Системные уведомления ProxyBox отключены"),
+                            Err(error) => eprintln!("Не удалось показать уведомление: {error}"),
+                        }
                     }
                 });
             }

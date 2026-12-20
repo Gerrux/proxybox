@@ -19,6 +19,10 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=desktop.rc");
         println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
+        let config_path = "../src-tauri/tauri.conf.json";
+        println!("cargo:rerun-if-changed={config_path}");
+        let config: Value = serde_json::from_str(&fs::read_to_string(config_path).unwrap()).unwrap();
+        println!("cargo:rustc-env=PROXYBOX_APP_ID={}", config["identifier"].as_str().unwrap());
         let version = env!("CARGO_PKG_VERSION");
         let defines = [
             format!("FILE_VERSION={},0", version.replace('.', ",")),

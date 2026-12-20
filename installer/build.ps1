@@ -79,6 +79,7 @@ try {
   }
   Copy-Item -LiteralPath "src-tauri/binaries/LICENSE-sing-box.txt" -Destination $payload
   Copy-Item -LiteralPath "crates/core-apps/assets/browser-icons/LICENSE-browser-icons.txt" -Destination $payload
+  Copy-Item -LiteralPath "src-tauri/icons/128x128.png" -Destination (Join-Path $payload "notification-logo.png")
 
   $options = @("/V3", "/WX", "/INPUTCHARSET", "UTF8", "/DVERSION=$version",
     "/DPAYLOAD=$payload", "/DOUTPUT=$package", "/DPLUGINS=$cache")

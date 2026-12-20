@@ -11,6 +11,7 @@ pub(super) enum Event {
 #[cfg(windows)]
 mod native {
     use super::*;
+    use crate::notifications::{self, Kind, Notice, Presented};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::{ptr::null_mut, sync::OnceLock};
     use tray_icon::{
@@ -37,6 +38,8 @@ mod native {
         last: Option<Tunnel>,
         warned: bool,
         balloon_at: Option<Instant>,
+        toast: Option<Presented>,
+        events: async_channel::Sender<Event>,
     }
 
     fn hwnd(win: &Window) -> Option<HWND> {
@@ -221,6 +224,7 @@ mod native {
                 };
                 let _ = menu.try_send(action);
             }));
+            let activations = tx.clone();
             if let Some(&signal) = INSTANCE_EVENT.get() {
                 std::thread::spawn(move || {
                     while unsafe { WaitForSingleObject(signal as _, INFINITE) } == WAIT_OBJECT_0 {
@@ -237,6 +241,8 @@ mod native {
                 last: None,
                 warned: false,
                 balloon_at: None,
+                toast: None,
+                events: activations,
             })
         }
 
@@ -250,15 +256,24 @@ mod native {
             let hidden = hidden || unsafe { IsIconic(self.owner) != 0 };
             let tunnel = status.map(|s| s.tunnel);
             let (title, detail) = words(status, false);
-            if hidden && self.last == Some(Tunnel::Up) && tunnel == Some(Tunnel::Down) {
-                self.warned = self.notify(&title, &detail);
+            if let Some(status) = status
+                && hidden
+                && self.last == Some(Tunnel::Up)
+                && tunnel == Some(Tunnel::Down)
+            {
+                self.warned = self.notify(Kind::Disconnected, status);
             } else if self.warned && tunnel == Some(Tunnel::Up) {
                 self.warned = false;
-                if hidden {
-                    self.notify(&title, &detail);
+                if let Some(status) = status
+                    && hidden
+                {
+                    self.notify(Kind::Restored, status);
+                } else {
+                    self.clear_notification();
                 }
             } else if tunnel == Some(Tunnel::Off) || tunnel.is_none() {
                 self.warned = false;
+                self.clear_notification();
             }
             if self.last != tunnel {
                 let _ = self.icon.set_icon(make_icon(tunnel));
@@ -286,23 +301,50 @@ mod native {
             }
         }
 
-        fn notify(&mut self, title: &str, detail: &str) -> bool {
+        fn notify(&mut self, kind: Kind, status: &Status) -> bool {
+            self.clear_notification();
+            let notice = Notice::new(kind, status.lang, status.profile.as_deref());
+            match Presented::show(&notice, notifications::GROUP, &self.events) {
+                Ok(Some(toast)) => {
+                    self.toast = Some(toast);
+                    true
+                }
+                Ok(None) => false,
+                // Если ярлык с AppUserModelID ещё не создан, доступно уведомление трея.
+                Err(_) => self.notify_balloon(&notice.title, &notice.body),
+            }
+        }
+
+        fn clear_notification(&mut self) {
+            self.toast.take();
+            self.clear_balloon();
+        }
+
+        fn notify_balloon(&mut self, title: &str, detail: &str) -> bool {
             fn copy_text(target: &mut [u16], value: &str) {
                 let written = wide(value);
                 let length = written.len().min(target.len() - 1);
                 target[..length].copy_from_slice(&written[..length]);
             }
             unsafe {
-                self.clear_balloon();
                 let mut data = self.balloon_data();
-                data.uFlags = NIF_ICON;
-                data.hIcon = LoadIconW(null_mut(), IDI_INFORMATION);
+                let module = GetWindowLongPtrW(self.owner, GWLP_HINSTANCE) as _;
+                let logo = LoadIconW(module, 1_usize as _);
+                data.uFlags = NIF_ICON | NIF_TIP;
+                data.hIcon = if logo.is_null() {
+                    LoadIconW(null_mut(), IDI_INFORMATION)
+                } else {
+                    logo
+                };
+                copy_text(&mut data.szTip, "ProxyBox");
                 if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
                     return false;
                 }
                 self.balloon_at = Some(Instant::now());
                 data.uFlags = NIF_INFO;
-                data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+                data.hBalloonIcon = logo;
+                data.dwInfoFlags =
+                    NIIF_RESPECT_QUIET_TIME | if logo.is_null() { NIIF_INFO } else { NIIF_USER };
                 copy_text(&mut data.szInfoTitle, title);
                 copy_text(&mut data.szInfo, detail);
                 if Shell_NotifyIconW(NIM_MODIFY, &data) == 0 {
@@ -333,7 +375,7 @@ mod native {
 
     impl Drop for Tray {
         fn drop(&mut self) {
-            self.clear_balloon();
+            self.clear_notification();
         }
     }
 
