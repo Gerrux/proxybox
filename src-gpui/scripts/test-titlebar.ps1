@@ -53,6 +53,10 @@ try {
         $demo.Refresh()
         if ($demo.HasExited) { throw "Demo exited $($demo.ExitCode)" }
         $window = $demo.MainWindowHandle
+        # После разворота прежняя точка клиента переехала на экране.
+        # Проведём мышью к ней, чтобы GPUI пересчитал область под курсором
+        # даже при повторном клике с теми же координатами внутри окна.
+        [void][ProxyBoxTitlebar]::Hit($window,280,16,$false)
         $hit = [ProxyBoxTitlebar]::Hit($window,300,16,$true)
         Write-Output "Double-click hit=$hit expected maximized=$maximized"
         Start-Sleep -Milliseconds 650
