@@ -182,7 +182,7 @@ export function Flyout({
             пустой промежуток той же высоты, что была у полосы. */}
         {/* Страна правее середины (`focus`): слева над ней стоит слово
             состояния, а справа — пустое поле карты. */}
-        <WorldMap className="fly-map" code={code} fit={0.5} focus={[0.64, 0.5]} />
+        <WorldMap className="fly-map" code={code} fit={0.5} focus={[0.64, 0.5]} animate={false} />
         <div className="relative flex items-start gap-3 px-3 pt-2.5 pb-2">
           <div className="min-w-0 flex-1">
             <h1 key={view.title} className="st-word swap flex items-center gap-2 text-xl font-semibold">

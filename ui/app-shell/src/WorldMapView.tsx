@@ -69,6 +69,7 @@ export function WorldMap({
   fit = 0.4,
   focus = [0.5, 0.5],
   className = "",
+  animate = true,
 }: {
   /** Код страны выхода (ISO alpha-2). Нет — карта целиком и без отметки. */
   code: string | null | undefined;
@@ -77,6 +78,8 @@ export function WorldMap({
   /** Где в рамке держать страну, доли ширины и высоты. */
   focus?: [number, number];
   className?: string;
+  /** Анимировать смену положения камеры при смене страны. */
+  animate?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const layer = useRef<SVGGElement>(null);
@@ -143,12 +146,12 @@ export function WorldMap({
     // draw читает свежие значения через замыкание кадра, наблюдатель — один.
   }, [place, fx, fy]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const from = cam.current;
     if (from.x === target.x && from.y === target.y && from.z === target.z) return;
     const same = flown.current === key;
     flown.current = key;
-    if (same || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!animate || same || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       cam.current = target;
       draw(target);
       return;
@@ -168,7 +171,7 @@ export function WorldMap({
       if (k < 1) raf = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(raf);
-  }, [target, key]);
+  }, [target, key, animate]);
 
   return (
     <div ref={box} className={`world-map ${className}`} aria-hidden="true">
