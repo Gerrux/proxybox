@@ -53,6 +53,9 @@ use std::time::{Duration, Instant};
 pub use core_tunnel_settings::{binary, bypass_entry, set_binary, TUN_ADDR, TUN_NAME};
 
 pub const TAG_PROXY: &str = "proxy";
+const URLTEST_PROFILE: &str = "vless-urltest";
+const URLTEST_TAG: &str = "auto";
+const URLTEST_HOST: &str = "www.gstatic.com";
 /// Адрес шлюза на TUN. Своим его никто не назначает: `sing-tun` выводит его на
 /// Windows как «следующий за нашим» (`Inet4Address[0].Addr().Next()`), и
 /// отвечать по нему некому. Отсюда и правило отбоя в `build_config` — см. там.
@@ -188,8 +191,9 @@ impl Default for Options {
     }
 }
 
-/// Полный конфиг sing-box для одного узла.
+/// Полный конфиг sing-box для профиля.
 pub fn build_config(node: &Value, opts: &Options) -> Value {
+    let grouped = node["type"] == URLTEST_PROFILE;
     let mut node = node.clone();
     node["tag"] = json!(TAG_PROXY);
     // WireGuard в схеме 1.13 живёт в endpoints, остальные протоколы — в outbounds.
@@ -449,6 +453,9 @@ pub fn build_config(node: &Value, opts: &Options) -> Value {
     if wireguard {
         cfg["endpoints"] = json!([node]);
     }
+    if grouped {
+        add_urltest(&mut cfg, &node);
+    }
     // Наборы правил входят в конфиг только готовыми: файла нет — набора нет, и
     // sing-box не падает на старте из-за скачивания, которое не удалось. Пустой
     // итог, как и прежде, даёт конфиг без тега `bypass` до байта.
@@ -460,6 +467,56 @@ pub fn build_config(node: &Value, opts: &Options) -> Value {
         cfg["experimental"]["debug"] = json!({ "listen": listen });
     }
     cfg
+}
+
+/// У группы нет одного сервера. Проба службы проверяет выход через тот же
+/// адрес, на котором ядро проверяет доступность участников группы.
+pub fn urltest_probe_target(node: &Value) -> Option<(&'static str, u16)> {
+    (node["type"] == URLTEST_PROFILE).then_some((URLTEST_HOST, 443))
+}
+
+/// Старые сборки хранили группу одним объектом `vless-urltest`. В конфиге
+/// ядра ей соответствуют selector, urltest и отдельные исходящие узлы.
+fn add_urltest(cfg: &mut Value, node: &Value) {
+    let Some(members) = node["members"].as_array().filter(|members| members.len() >= 2) else {
+        return;
+    };
+    let mut used_tags = std::collections::BTreeSet::from(["", TAG_PROXY, URLTEST_TAG, TAG_BYPASS]);
+    let tags: Option<Vec<_>> = members.iter().map(|member| {
+        let tag = member["tag"].as_str()?;
+        let supported = matches!(member["type"].as_str(), Some("vless" | "vmess" | "trojan" | "hysteria2"));
+        (supported && used_tags.insert(tag)).then_some(tag)
+    }).collect();
+    // Повреждённую группу sing-box отклонит при разборе. Подставлять пустой
+    // список нельзя: при наличии bypass ядро получит прямой выход первым.
+    let Some(tags) = tags else { return };
+
+    let choices: Vec<_> = std::iter::once(URLTEST_TAG).chain(tags.iter().copied()).collect();
+    let mut outbounds = vec![
+        json!({
+            "type": "selector", "tag": TAG_PROXY, "default": URLTEST_TAG,
+            "outbounds": choices, "interrupt_exist_connections": true,
+        }),
+        json!({
+            "type": "urltest", "tag": URLTEST_TAG, "outbounds": tags,
+            "url": format!("https://{URLTEST_HOST}/generate_204"), "interval": "1m",
+            "tolerance": 50, "idle_timeout": "30m", "interrupt_exist_connections": true,
+        }),
+    ];
+    outbounds.extend_from_slice(members);
+    cfg["outbounds"] = json!(outbounds);
+    // Для группы проверяется TCP-доступность. DNS через выбранный узел тоже
+    // опирается на TCP, чтобы рабочий по результатам проверки узел разрешал имена.
+    cfg["dns"]["servers"][0] = json!({
+        "type": "https", "tag": "remote", "server": "1.1.1.1", "detour": TAG_PROXY,
+    });
+    let cache_id = members.iter().map(|member| {
+        format!("{}@{}:{}", member["tag"], member["server"], member["server_port"])
+    }).collect::<Vec<_>>().join(",");
+    // Идентификатор совпадает с прежней сборкой, чтобы сохранить выбор узла.
+    cfg["experimental"]["cache_file"] = json!({
+        "enabled": true, "path": "urltest-cache.db", "cache_id": cache_id,
+    });
 }
 
 /// Тег маршрута мимо туннеля. Не `direct`, и это не вкусовщина: тег `direct`
@@ -2247,6 +2304,66 @@ mod tests {
             "sing-box завершился сразу: причина не записана",
         ] {
             assert!(!port_was_taken(real), "повтор ради неисправного узла: {real}");
+        }
+    }
+
+    #[test]
+    fn a_saved_urltest_group_becomes_native_outbounds() {
+        let mut vless = core_config::parse(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@192.0.2.1:443?security=tls&sni=example.test",
+        ).unwrap().node;
+        vless["tag"] = json!("vless-node");
+        let mut hy2 = core_config::parse("hy2://fixture@192.0.2.2:443?sni=example.test").unwrap().node;
+        hy2["tag"] = json!("hy2-node");
+        let group = json!({ "type": "vless-urltest", "members": [vless, hy2] });
+        for tun in [false, true] {
+            let cfg = build_config(&group, &Options {
+                tun, bypass: vec!["example.org".into()], ..Default::default()
+            });
+            let outbounds = cfg["outbounds"].as_array().unwrap();
+            assert_eq!(outbounds[0]["type"], "selector");
+            assert_eq!(outbounds[0]["tag"], "proxy");
+            assert_eq!(outbounds[0]["default"], "auto");
+            assert_eq!(outbounds[0]["outbounds"], json!(["auto", "vless-node", "hy2-node"]));
+            assert_eq!(outbounds[1]["type"], "urltest");
+            assert_eq!(outbounds[1]["tag"], "auto");
+            assert_eq!(outbounds[1]["outbounds"], json!(["vless-node", "hy2-node"]));
+            assert_eq!(&outbounds[2..4], group["members"].as_array().unwrap());
+            assert_eq!(cfg["route"]["final"], "proxy");
+            assert_eq!(cfg["dns"]["servers"][0]["detour"], "proxy");
+            assert_eq!(outbounds.get(4).map(|o| &o["tag"]), tun.then_some(&json!("bypass")));
+
+            let mut child = match Command::new(binary()).args(["check", "-c", "stdin"])
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+            {
+                Ok(child) => child,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => panic!("sing-box: {err}"),
+            };
+            serde_json::to_writer(child.stdin.take().unwrap(), &cfg).unwrap();
+            let checked = child.wait_with_output().unwrap();
+            assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+        }
+    }
+
+    #[test]
+    fn a_saved_urltest_group_cannot_select_a_direct_outbound() {
+        let mut group = json!({ "type": "vless-urltest", "members": [
+            { "tag": "one", "type": "vless" },
+            { "tag": "two", "type": "direct" },
+        ] });
+        for bad_member in [
+            json!({ "type": "direct", "tag": "two" }),
+            json!({ "type": "vless", "tag": "bypass" }),
+            json!({ "type": "vless", "tag": "one" }),
+        ] {
+            group["members"][1] = bad_member;
+            let cfg = build_config(&group, &Options {
+                tun: true, bypass: vec!["example.org".into()], ..Default::default()
+            });
+            assert_eq!(cfg["outbounds"][0]["type"], URLTEST_PROFILE);
+            assert_eq!(cfg["outbounds"][1], json!({ "tag": "bypass", "type": "direct" }));
+            assert_eq!(cfg["route"]["final"], "proxy");
         }
     }
 

@@ -1467,6 +1467,9 @@ fn probe_target(configured: &str, node: &Value) -> (String, u16) {
     }) {
         return (h, p);
     }
+    if let Some((host, port)) = core_tunnel::urltest_probe_target(node) {
+        return (host.into(), port);
+    }
     // По умолчанию пробуем сам сервер пользователя: сторонних адресов не трогаем.
     let server = node["server"].as_str().or_else(|| node["peers"][0]["address"].as_str()).unwrap_or("127.0.0.1");
     let port = node["server_port"].as_u64().or_else(|| node["peers"][0]["port"].as_u64()).unwrap_or(443);
@@ -4494,6 +4497,9 @@ mod tests {
         // подтверждения: цена опечатки — выбранные приложения без сети.
         assert_eq!(probe_target("ерунда", &vless), ("a.com".to_string(), 8443));
         assert_eq!(probe_target("a.com:70000", &vless), ("a.com".to_string(), 8443));
+        let group = json!({ "type": "vless-urltest", "members": [] });
+        assert_eq!(probe_target("", &group), ("www.gstatic.com".to_string(), 443));
+        assert_eq!(probe_target("1.1.1.1:8443", &group), ("1.1.1.1".to_string(), 8443));
     }
 
     /// Срок сверки считается по календарю, а не по аптайму: домашняя машина
