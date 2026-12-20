@@ -19,7 +19,7 @@ crates/
                      на Linux — systemd-юнит (installer/proxybox.service)
   pg-cli/            бинарник proxybox — headless-клиент контракта
 src-gpui/            основной клиент Windows на Rust и GPUI
-src-tauri/           Tauri 2.x для Linux, разработки WebView и упаковки NSIS
+src-tauri/           Tauri 2.x для Linux и разработки WebView
 ui/app-shell/        Vite+React+TS+Tailwind: статус, профили, приложения, журнал
 resources/apps/      каталог-дополнение к реестру: консольные инструменты и то,
                      что не регистрируется (catalog.v1.json, вшит в core-apps)
@@ -40,9 +40,10 @@ scripts/bench-cores.sh  сравнение ядер (sing-box / mihomo / Xray) �
   (`crates/core-filter/src/linux.rs`). Без него служба поднимет туннель без
   замка и предупредит об этом в журнале, а `installer/proxybox.service` вообще
   не даст стартовать юниту без `nft`.
-- Для сборки десктопа нужен Tauri CLI 2.x
-  (`cargo install tauri-cli --version "^2"`). На Windows нужны MSVC Build Tools
-  и Windows SDK. WebView2 требуется только для старого интерфейса. На Linux — dev-пакеты WebKitGTK 4.1, GTK 3 и librsvg.
+- Для Windows нужны MSVC Build Tools и Windows SDK. Установщик GPUI собирается
+  командой `pwsh installer/build.ps1`. Подробности в [инструкции](../src-tauri/BUILD-WINDOWS.md).
+- Для оболочки WebView нужен Tauri CLI 2.x (`cargo install tauri-cli --version "^2"`).
+  На Windows ей нужен WebView2, на Linux — dev-пакеты WebKitGTK 4.1, GTK 3 и librsvg.
 - [Сборка драйвера](../crates/core-wfp/BUILD-WINDOWS.md) требует отдельной
   среды Windows с WDK.
 

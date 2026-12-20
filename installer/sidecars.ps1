@@ -7,7 +7,7 @@ param(
   [string]$Triple = "",
   [string]$SingBox = "",
   # Отпечаток сертификата Authenticode: подписываются наши бинарники до того,
-  # как Tauri положит их в установщик. Пустой — не подписываем.
+  # упаковки. Пустой — не подписываем.
   [string]$Thumbprint = ""
 )
 $ErrorActionPreference = "Stop"

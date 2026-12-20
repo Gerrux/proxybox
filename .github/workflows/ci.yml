@@ -65,12 +65,26 @@ jobs:
           dirname "$rc" >> "$GITHUB_PATH"
           # Пустышки вместо вложенных бинарников: их существование build.rs
           # проверяет, а содержимое читает только упаковщик, которого здесь не
-          # зовут. Настоящие кладёт `installer/build.ps1` на Windows.
+          # зовут. Настоящие кладёт `installer/sidecars.ps1` на Windows.
           mkdir -p src-tauri/binaries
           for f in pg-service proxybox sing-box; do
             : > "src-tauri/binaries/$f-x86_64-pc-windows-msvc.exe"
           done
       - run: cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+
+  windows-gpui:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.6'
+          cache: false
+      - name: Тесты GPUI
+        working-directory: src-gpui
+        run: cargo test --release --locked
+      - name: Нативный установщик Windows
+        run: pwsh installer/build.ps1
 
   # Отдельный job, а не шаг в `validate`: здесь нужен root — без него не
   # поднять ни nftables, ни TUN, — а остальным сторожам такое окружение не

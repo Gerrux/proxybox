@@ -1,12 +1,13 @@
 # Сборка на Windows
 
-Окно Windows собирается из `src-gpui`. Tauri CLI упаковывает готовый
-исполняемый файл в NSIS. Для этого не требуются WebView2, Node.js и pnpm.
+Окно Windows собирается из `src-gpui`. Пакет собирает MakeNSIS напрямую
+из `installer/proxybox.nsi`. Для этого достаточно Rust, Go и инструментов
+Windows. WebView2, Node.js, pnpm и Tauri CLI нужны для разработки оболочки
+WebView.
 
 ## Что нужно
 
 - rustup, MSVC Build Tools и Windows SDK
-- `cargo install tauri-cli --version "^2" --locked`
 - Go для сборки закреплённой версии sing-box
 
 ## Сборка
@@ -16,8 +17,11 @@ pwsh installer\build.ps1
 ```
 
 Скрипт собирает окно, службу, CLI и sing-box. В установщик входит
-`pg-desktop.exe` из GPUI. Готовый установщик находится в
-`src-tauri\target\gpui\release\bundle\nsis\`.
+`pg-desktop.exe` из GPUI, `pg-service.exe`, `proxybox.exe`, `sing-box.exe`
+и `binaries/LICENSE-sing-box.txt`. На первом запуске скрипт скачивает
+закреплённые NSIS 3.11 и плагин NSIS для закрытия и запуска окна. Их контрольные
+суммы проверяются перед использованием. Готовый файл находится в
+`target/nsis/proxybox_<версия>_<архитектура>-setup.exe`.
 Для arm64 запускайте сборку на Windows arm64 с соответствующим Rust toolchain.
 
 ## Выпуск
@@ -25,7 +29,8 @@ pwsh installer\build.ps1
 Синхронизируйте версии в `src-gpui/Cargo.toml`, `src-gpui/Cargo.lock` и
 `src-tauri/tauri.conf.json`. Тег выпуска имеет вид `vX.Y.Z`.
 
-Дальше `.github/workflows/release.yml` на windows-latest прогоняет тесты,
+При push в master и в pull request за тесты GPUI и сборку пакета отвечает
+`windows-gpui` в обычном CI. После тега `.github/workflows/release.yml` на windows-latest прогоняет тесты,
 собирает тем же `installer/build.ps1` (sing-box собирается из исходников) и кладёт
 установщик в релиз GitHub. Тег обязан совпадать с версией из `tauri.conf.json` —
 иначе сборка падает первым же шагом, до долгой части.
@@ -43,6 +48,10 @@ pwsh installer\build.ps1
 ей переписываются настройки и она запускается, а не считается ошибкой. Удаление вызывает
 `pg-service.exe uninstall`: остановка службы, снятие блокирующих правил
 брандмауэра, удаление из SCM.
+
+При обновлении с 0.9.2 и 0.10.0 установщик берёт каталог из записи Windows,
+останавливает службу и заменяет файлы на месте. Существующие ярлыки,
+закрепление, автозапуск и данные пользователя сохраняются.
 
 ## Проверка после установки
 
@@ -62,9 +71,9 @@ pwsh installer\build.ps1 -Thumbprint 0123456789ABCDEF0123456789ABCDEF01234567
 
 Отпечаток передаётся параметром, а не лежит в `tauri.conf.json`: сертификат —
 свойство машины сборки, а не репозитория. `sidecars.ps1` подписывает службу и
-CLI до упаковки, Tauri — окно и сам установщик. Нужен `signtool` из Windows SDK
-в `PATH`.
+CLI, а `build.ps1` подписывает копию окна. MakeNSIS вызывает `signtool` для
+деинсталлятора и готового установщика. Нужен Windows SDK с `signtool` в `PATH`.
 
 Без `-Thumbprint` сборка проходит, но SmartScreen предупредит при установке —
-скрипт об этом скажет. `sing-box.exe` подписан своим издателем; пересобирать и
-подписывать его самим вы вправе, это GPL-бинарник.
+скрипт об этом скажет. Подпись вложенного `sing-box.exe` зависит от
+того, собран ли он из исходников скриптом или передан через `-SingBox`.
