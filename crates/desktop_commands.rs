@@ -1,0 +1,560 @@
+//! OS integration shared by the two desktop front ends.
+use super::quiet;
+use core_ipc::{Request, call, t, tf};
+use std::{
+    collections::HashSet,
+    io,
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
+
+/// Открыть ссылку в браузере пользователя. Нужна ровно одному месту — кнопке
+/// «Скачать» у релиза: установщик качает и запускает человек, окно только
+/// доводит до него.
+///
+/// Плагин `opener` ради этого не берём: `rundll32 url.dll,FileProtocolHandler`
+/// не разбирает аргументы через оболочку, так что вставлять в ссылку нечего.
+/// Ограничение на github.com — граница, а не паранойя: других ссылок окну
+/// взять неоткуда, и появиться они должны осознанно.
+///
+/// `async` — по тому же правилу, что и у `ipc`: запуск процесса в цикле
+/// событий главного потока окну не нужен.
+pub(super) fn open_url(url: String) -> Result<(), String> {
+    if !url.starts_with("https://github.com/") {
+        return Err(tf!("ссылка не с github.com: {}", url));
+    }
+    quiet("rundll32")
+        .args(["url.dll,FileProtocolHandler", &url])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| tf!("не удалось открыть браузер: {}", e))
+}
+
+/// Открыть каталог службы в Проводнике. Нужен ровно одному делу — понять,
+/// почему отвалился туннель: лента говорит, что он отвалился, а причину пишет
+/// сам sing-box в `singbox.log`, и пути к нему из окна не было вовсе. Рядом
+/// там же конфиг, с которым он запущен, и `state.json`.
+///
+/// Путь фиксирован и от фронтенда не приходит: `open_url` рядом принимает
+/// ссылку и потому сверяет её с github.com, а здесь сверять было бы нечего —
+/// принять путь значило отдать окну открытие любого каталога машины.
+pub(super) fn open_logs() -> Result<(), String> {
+    let dir =
+        std::path::PathBuf::from(std::env::var("ProgramData").unwrap_or_default()).join("proxybox");
+    quiet("explorer")
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| tf!("не удалось открыть каталог: {}", e))
+}
+
+/// Каталог сеанса браузера: входы, куки и закладки этого профиля. Он же —
+/// причина, по которой окно открывается пустым: это не общий профиль Chrome
+/// человека, а отдельный, свой на каждый узел.
+///
+/// Имя каталога считает `core_ipc::dir_name` — та же функция, что и у службы:
+/// чистка символов у обоих одинаковая, и два профиля с именами «a/b» и «a-b» не
+/// делят один каталог.
+fn session_dir(profile: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
+        .join("proxybox")
+        .join("browser")
+        .join(core_ipc::dir_name(profile))
+}
+
+/// Окно браузера через отдельный туннель профиля. Порт поднимает служба
+/// (`Request::Browse`), а браузер запускает оболочка: служба работает в сессии
+/// 0, и её окна человек бы не увидел.
+///
+/// Свой `--user-data-dir` обязателен: без него Chromium передаёт аргументы уже
+/// запущенному экземпляру и открывает обычную вкладку мимо прокси. Он же делает
+/// сеансы независимыми: у каждого профиля свои входы, и одним сайтом можно
+/// пользоваться из разных стран одновременно.
+///
+/// `--user-agent` и язык — личность браузерного профиля, и её потолок написан у
+/// `core_ipc::BrowserProfile`: строка запроса и `navigator.userAgent` меняются,
+/// `Sec-CH-UA` — нет.
+///
+/// `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` — не украшение.
+/// SOCKS5 у Chromium везёт TCP, а WebRTC собирает кандидатов по UDP с настоящих
+/// интерфейсов: STUN-запрос уходит мимо прокси, и сайт видит настоящий адрес
+/// человека при поднятом туннеле. Обещание «прямого доступа не даёт ни на такт»
+/// без этого флага неправда.
+///
+/// `--restore-last-session` — вкладки прошлого раза. Окно профиля открывают,
+/// чтобы вернуться к тому же аккаунту, и чистая стартовая страница заставляла
+/// бы искать всё заново. Флагом, а не `session.restore_on_startup` в
+/// `Preferences`, как язык: стартовые настройки Chromium охраняет подписью в
+/// `Secure Preferences` и на Windows правку снаружи сбрасывает к умолчанию.
+/// Восстановление работает только на старте процесса, так что второе нажатие
+/// при живом окне вкладок не удваивает.
+///
+/// `once` — одноразовый профиль: каталог стирается, когда окно закрыли, и ещё
+/// раз перед запуском, если окна нет. Второе не лишнее: оболочку могли закрыть
+/// раньше браузера, и ждать окна было уже некому — тогда каталог прошлого раза
+/// дожил бы до этого запуска со всеми входами. Пока окно живо, каталог не
+/// трогаем: второе нажатие — это вкладка в том же окне, и стирать каталог из-под
+/// работающего браузера значило бы испортить ему профиль на ходу. Вкладки
+/// одноразовому не восстанавливаются — восстанавливать нечего.
+///
+/// `engine` — `chromium` или `firefox` (`core_ipc::Engine`). Firefox берёт
+/// прокси не из аргументов, а из `user.js` своего профиля
+/// (`core_apps::firefox_user_js`), и профиль этот лежит подкаталогом `firefox`
+/// в том же каталоге сеанса: стирание и корзина остаются одними на оба движка.
+///
+/// `timezone` — IANA-имя часового пояса, уже раскрытое окном из «авто»; пусто —
+/// системный. Chromium его, как и `Sec-CH-UA` и запрет геолокации, получает не
+/// флагом, а через DevTools-канал (`core_apps::cdp`): флага для этого нет, а
+/// переменную `TZ` Chromium на Windows не читает. Канал держит свой поток, пока
+/// окно живо. Не поднялся канал — окно не открывается вовсе: открыть его без
+/// подмены значило бы показать сайту московское время и настоящее
+/// местоположение под обещанием обратного.
+///
+/// `compatibility` оставляет сайтам настоящее цельное окружение браузера:
+/// Chromium запускается без DevTools-канала и не получает подменённый UA, а у
+/// Firefox не включается RFP. Отдельный каталог, SOCKS и защита WebRTC при этом
+/// остаются — меняется отпечаток, не маршрут.
+///
+/// `async` — по тому же правилу, что и у `ipc`.
+#[allow(clippy::too_many_arguments)] // The IPC command and both front ends share this signature.
+pub(super) fn open_browser(
+    port: u16,
+    profile: String,
+    ua: String,
+    lang: String,
+    color: String,
+    once: bool,
+    engine: String,
+    timezone: String,
+    compatibility: bool,
+) -> Result<(), String> {
+    let data = session_dir(&profile);
+    let open = waiting().lock().is_ok_and(|w| w.contains(&profile));
+    let firefox = engine == "firefox";
+    // Второй Firefox на занятом профиле не открывает вкладку, как Chromium, а
+    // показывает «Firefox уже запущен»: окно и так открыто, делать нечего.
+    if firefox && open {
+        return Ok(());
+    }
+    if once && !open {
+        wipe(&data).map_err(|e| tf!("не удалось стереть сеанс браузера: {}", e))?;
+    }
+    // Трубы DevTools — только новому окну Chromium: второе нажатие при живом
+    // окне отдаёт аргументы уже запущенному экземпляру, и канал у того свой.
+    #[cfg(windows)]
+    let pipes = match !compatibility && !firefox && !open {
+        true => Some(
+            core_apps::cdp::Pipes::new()
+                .map_err(|e| tf!("не удалось открыть канал DevTools: {}", e))?,
+        ),
+        false => None,
+    };
+    let (path, mut command) = if firefox {
+        let browser = core_apps::firefox()
+            .ok_or_else(|| t("Firefox не найден: установите его или выберите профилю Chromium"))?;
+        let dir = data.join("firefox");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::write(
+            dir.join("user.js"),
+            core_apps::firefox_user_js(port, &lang, once, compatibility),
+        )
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut command = quiet(&browser.path);
+        // `-no-remote` — свой процесс, а не вкладка в уже открытом Firefox
+        // человека: тот ходит в сеть сам, мимо узла. `-wait-for-browser` —
+        // `firefox.exe` на Windows только запускатель и выходит сразу, а сеанс
+        // гасится по выходу того, кого мы ждём.
+        command
+            .arg("-profile")
+            .arg(&dir)
+            .arg("-no-remote")
+            .arg("-wait-for-browser");
+        (browser.path, command)
+    } else {
+        let browser = core_apps::browser().ok_or_else(|| {
+            t("браузер на Chromium не найден: нужен Chrome, Edge, Brave или Яндекс")
+        })?;
+        set_accept_language(&data, &lang);
+        let mut command = quiet(&browser.path);
+        command
+            .arg(format!("--proxy-server=socks5://127.0.0.1:{port}"))
+            .arg(format!("--user-data-dir={}", data.display()))
+            .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+            .arg("--no-first-run");
+        if !once {
+            command.arg("--restore-last-session");
+        }
+        if !compatibility && !ua.is_empty() {
+            command.arg(format!("--user-agent={ua}"));
+        }
+        // Языков в списке несколько, а интерфейсу браузера нужен один — первый.
+        // Сайту он не виден, но окно на чужом языке смущает человека, а не сайт.
+        if let Some(first) = lang.split(',').next().filter(|l| !l.is_empty()) {
+            command.arg(format!("--lang={first}"));
+        }
+        #[cfg(windows)]
+        if let Some(pipes) = &pipes {
+            command.args(&pipes.args);
+        }
+        (browser.path, command)
+    };
+    let profile_for_icon = profile.clone();
+    let mut child = command.spawn().map_err(|e| format!("{path}: {e}"))?;
+    #[cfg(windows)]
+    if let Some(pipes) = pipes {
+        let (read, write) = pipes.spawned();
+        let persona = core_apps::cdp::Persona {
+            ua: ua.clone(),
+            lang: lang.clone(),
+            timezone,
+        };
+        std::thread::spawn(move || {
+            let _ = core_apps::cdp::drive(read, write, &persona);
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = timezone;
+    #[cfg(windows)]
+    paint_icon(child.id(), &data, &profile_for_icon, &color);
+    // Закрытие окна службе не видно: она видит живой sing-box, а тот переживает
+    // браузер легко — и метка «браузер» врала бы, пока жив процесс. Ждёт тот,
+    // кто окно и запустил.
+    //
+    // Ждёт ровно один поток на профиль: второе нажатие при живом окне — это «ещё
+    // одна вкладка», Chromium передаёт аргументы уже запущенному экземпляру и
+    // тут же выходит сам. Дождаться такого выхода значило бы погасить сеанс
+    // из-под открытого окна.
+    //
+    // ponytail: ждём мы, а не служба, поэтому закрытое раньше браузера окно
+    // proxybox оставляет сеанс жить до перезапуска службы. Потолок —
+    // сирота на один сеанс: без TUN, без правил, никуда не маршрутизирует;
+    // апгрейд — сообщать службе время жизни сеанса и гасить по молчанию, но
+    // тогда придётся выдумывать «молчание» для окна, которое просто открыто.
+    if waiting()
+        .lock()
+        .is_ok_and(|mut w| w.insert(profile.clone()))
+    {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            if once {
+                let _ = wipe(&session_dir(&profile));
+            }
+            let _ = waiting().lock().map(|mut w| w.remove(&profile));
+            let _ = call(&Request::BrowseStop { profile });
+        });
+    }
+    Ok(())
+}
+
+/// `Accept-Language` Chromium берёт из настроек профиля, а не из аргументов, —
+/// поэтому язык кладётся в `Preferences` каталога сеанса до запуска. Читаем и
+/// правим одно поле, а не пишем файл целиком: всё остальное в нём — настройки
+/// самого браузера, накопленные человеком.
+///
+/// ponytail: у уже открытого окна язык прежний — Chrome держит настройки в
+/// памяти и при выходе перепишет файл своим. Потолок — правка применяется со
+/// следующего запуска окна; апгрейд — гасить сеанс при смене языка, но это
+/// значит закрыть человеку то, что он в окне делает.
+fn set_accept_language(data: &std::path::Path, lang: &str) {
+    if lang.is_empty() {
+        return;
+    }
+    let file = data.join("Default").join("Preferences");
+    let mut prefs: serde_json::Value = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    prefs["intl"]["accept_languages"] = serde_json::Value::String(lang.to_string());
+    if std::fs::create_dir_all(file.parent().unwrap_or(data)).is_err() {
+        return;
+    }
+    let _ = std::fs::write(&file, prefs.to_string());
+}
+
+/// Значок окна сеанса — тот, что видно в панели задач. Иконку самого Chromium
+/// подменить нечем: она в ресурсах `chrome.exe`. Зато окну можно послать свою,
+/// и делает это `core_apps::set_window_icon` — там же, где её и проверяет
+/// компилятор: сама функция и `paint_icon` ниже под `cfg(windows)`, и job
+/// `linux` в CI, который теперь собирает `src-tauri` и под Linux, этой ветки
+/// не касается вовсе — она по-прежнему живёт только на Windows.
+///
+/// Ждём в своём потоке: окна в момент запуска ещё нет — Chrome распаковывает
+/// профиль, читает настройки и рисует окно спустя секунды, а на первом запуске
+/// нового профиля и дольше. Пятнадцать секунд с шагом в четверть — это про
+/// холодный старт на медленном диске, а не про красоту числа.
+#[cfg(windows)]
+fn paint_icon(pid: u32, data: &std::path::Path, profile: &str, color: &str) {
+    // Цвет приходит из окна строкой `#rrggbb` — той же, которой оно рисует точку
+    // в списке профилей. Разобрать не вышло — значка просто не будет: рисовать
+    // не тот цвет хуже, чем не рисовать вовсе.
+    let hex = color.strip_prefix('#').unwrap_or(color);
+    let byte = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+    let (Some(r), Some(g), Some(b)) = (byte(0), byte(2), byte(4)) else {
+        return;
+    };
+    let icon = data.join("icon.ico");
+    if std::fs::create_dir_all(data).is_err() {
+        return;
+    }
+    let bytes = core_apps::icon_bytes((r, g, b));
+    if std::fs::write(&icon, &bytes).is_err() {
+        return;
+    }
+    // Хром хранит иконку профиля отдельно и сам ставит её в
+    // PKEY_AppUserModel_RelaunchIconResource (Google Profile.ico внутри
+    // Default). Если перебить только окно, хром после
+    // BrowserWindowPropertyManager::UpdateWindowProperties перетрёт наш
+    // AUMI/icon своим — поэтому кладём тот же кружок туда, где его ищет
+    // хром, до запуска. Тогда даже если наш SHGetPropertyStoreForWindow
+    // проиграет гонку, хром сам поставит наш цвет.
+    let chrome_icon = data.join("Default").join("Google Profile.ico");
+    let _ = std::fs::create_dir_all(chrome_icon.parent().unwrap_or(data));
+    let _ = std::fs::write(&chrome_icon, &bytes);
+    // И не даём хрому решить что иконка устарела (kProfileIconVersion=10)
+    // — иначе он пересоздаст Google Profile.ico поверх нашего.
+    let prefs = data.join("Default").join("Preferences");
+    let mut need_icon_version = true;
+    if let Some(mut v) = std::fs::read_to_string(&prefs)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+    {
+        let cur = v
+            .get("profile")
+            .and_then(|p| p.get("icon_version"))
+            .and_then(|n| n.as_i64())
+            .unwrap_or(0);
+        if cur >= 10 {
+            need_icon_version = false;
+        } else if let Some(obj) = v.as_object_mut() {
+            let prof = obj
+                .entry("profile")
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(p) = prof.as_object_mut() {
+                p.insert("icon_version".into(), serde_json::Value::Number(10.into()));
+            }
+            let _ = std::fs::write(&prefs, v.to_string());
+            need_icon_version = false;
+        }
+    }
+    if need_icon_version {
+        let _ = std::fs::create_dir_all(prefs.parent().unwrap_or(data));
+        let _ = std::fs::write(
+            &prefs,
+            serde_json::json!({"profile": {"icon_version": 10}}).to_string(),
+        );
+    }
+    let profile_owned = profile.to_owned();
+    std::thread::spawn(move || {
+        // Chromium после создания окна шлёт свой WM_SETICON из ресурсов
+        // chrome.exe и перетирает наш. Одной постановки мало — переставляем
+        // несколько секунд подряд, пока окно не перестанет пересоздавать иконку.
+        // Дополнительно ставим отдельный AppUserModelID чтобы Windows 11 в
+        // сгруппированной панели задач не брала иконку из закреплённого ярлыка
+        // Chrome, а использовала WM_SETICON (SHGetPropertyStoreForWindow).
+        //
+        // COM-инициализация вынесена в set_window_icon_for_profile, но без
+        // неё SHGetPropertyStoreForWindow падал с CO_E_NOTINITIALIZED и
+        // группировка оставалась за Chrome — тогда WM_SETICON виден только
+        // в заголовке, а в панели задач остаётся стандартный значок
+        // (симптом после обновлений Chrome/Win11).
+        //
+        // Chromium переставляет свой AUMI не только при создании окна, но и
+        // позже — на OnProfileIconVersionChange, при смене темы/расширения.
+        // Поэтому после первоначальной серии делаем дежурный цикл: раз в
+        // секунду сверяем и, если Chrome перетёр, ставим снова. Держим
+        // поток живо пока процесс жив, иначе вечный утечный цикл.
+        let mut successes = 0u32;
+        let mut consecutive_fails = 0u32;
+        let mut burst_done = false;
+        for iter in 0..300 {
+            let ok = core_apps::set_window_icon_for_profile(pid, &icon, &profile_owned);
+            if ok {
+                successes += 1;
+                consecutive_fails = 0;
+            } else {
+                successes = 0;
+                consecutive_fails += 1;
+            }
+            if !burst_done && successes >= 5 {
+                // Окно стабилизировалось — контрольная через секунду и
+                // переход в дежурный режим (реже, но долго).
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let _ = core_apps::set_window_icon_for_profile(pid, &icon, &profile_owned);
+                burst_done = true;
+            }
+            // После всплеска реже: 1 сек вместо 250 мс, чтобы не жечь
+            // GDI-дескрипторы (каждый вызов грузит 2 HICON).
+            let pause = if burst_done {
+                std::time::Duration::from_secs(1)
+            } else {
+                std::time::Duration::from_millis(250)
+            };
+            std::thread::sleep(pause);
+            // Если после обязательного всплеска (60 итераций ≈15 сек на
+            // холодный старт) 15 секунд подряд окна нет — процесс закрыт,
+            // дальше держать поток незачем.
+            if burst_done && consecutive_fails >= 15 {
+                return;
+            }
+            // Даже без всплеска холодный старт мог занять все 60 попыток;
+            // если и после него окна нет долго — тоже выходим.
+            if iter >= 75 && consecutive_fails >= 15 {
+                return;
+            }
+            // 300 итераций ≈ 5 минут дежурства — хватает на любые
+            // отложенные перерисовки Chromium (OnProfileIconVersionChange
+            // и т.п.), дальше значок уже закрепился в шелле.
+            if iter >= 299 {
+                return;
+            }
+        }
+    });
+}
+
+/// Профили, за окнами которых уже кто-то ждёт. Своё состояние оболочке иметь не
+/// положено, и это не оно: правда о сеансах живёт в службе, здесь — только
+/// список собственных потоков, чтобы их не заводилось по одному на нажатие.
+fn waiting() -> &'static Mutex<HashSet<String>> {
+    static WAITING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    WAITING.get_or_init(Mutex::default)
+}
+
+/// Стереть сеанс браузера: входы, куки и закладки этого профиля. Зовётся из
+/// окна вместе с удалением самого профиля — узла больше нет, и хранить его
+/// вход не для чего.
+///
+/// Делает это оболочка, а не служба: каталог лежит в `%LOCALAPPDATA%` человека,
+/// а служба работает под LocalSystem и видит там системный профиль.
+///
+/// Отказ теперь не проглатывается: профиль стирают из корзины, и запись о нём
+/// уходит только после того, как каталог действительно снесён. Занят он бывает
+/// окном, которое пережило свой сеанс, — тогда человек видит «закройте окно», а
+/// не пропавший профиль с входами, оставшимися лежать.
+pub(super) fn forget_browser(profile: String) -> Result<(), String> {
+    wipe(&session_dir(&profile)).map_err(|e| tf!("не удалось стереть сеанс браузера: {}", e))
+}
+
+/// Снести каталог сеанса. Отсутствующий — уже снесён: профиль в браузере ни
+/// разу не открывали.
+///
+/// Несколько попыток — не суеверие: браузер выходит раньше своих помощников
+/// (crashpad, утилиты GPU), и первые полсекунды после закрытия окна файлы
+/// каталога ещё заняты. Две секунды с шагом в четверть — это про тот хвост, а не
+/// про окно, которое всё ещё открыто: его ждать бессмысленно, и отказ уедет
+/// человеку.
+fn wipe(dir: &std::path::Path) -> io::Result<()> {
+    let mut last = Ok(());
+    for _ in 0..8 {
+        last = match std::fs::remove_dir_all(dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            other => other,
+        };
+        if last.is_ok() {
+            return last;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    last
+}
+
+/// Автозапуск окна вместе с Windows. Служба стартует сама — она в SCM, и
+/// туннель поднимается без всякого окна; автозапуск нужен ровно значку в трее:
+/// в охвате «весь компьютер» запертая машина иначе не оставляет о себе следа в
+/// интерфейсе, пока человек не вспомнит про ярлык.
+///
+/// Ключ `HKCU\...\Run`, а не плагин и не задача планировщика: это тот же
+/// приём, которым продукт уже пользуется у брандмауэра (`netsh` в
+/// `core-filter`) — системная команда вместо ещё одной зависимости в дереве.
+/// `HKCU`, а не `HKLM`: окно принадлежит человеку, а прав администратора у него
+/// может и не быть.
+///
+/// Ставится с `--hidden`: автозапуск, каждое утро открывающий окно поверх
+/// работы, выключат в первый же день.
+#[cfg(windows)]
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(windows)]
+const RUN_NAME: &str = "proxybox";
+/// Имя записи до переименования продукта. Оставленная в реестре, она указывает
+/// на exe прошлой установки — а он никуда не делся, установщик кладёт новый в
+/// каталог под новым именем. То есть после перезагрузки человеку открывалось бы
+/// прошлое приложение, разговаривающее с уже удалённой службой: «служба не
+/// запущена» на исправной машине.
+#[cfg(windows)]
+const LEGACY_RUN_NAME: &str = "Privacy Gateway";
+
+/// Переносит автозапуск на новое имя. Именно переносит, а не стирает: тумблер
+/// человек когда-то включил сам, и молча его выключить — та же потеря выбора,
+/// что и потерянный `state.json`, только незаметнее. Ставим новую запись на
+/// свой путь, старую убираем.
+///
+/// Ничего не делаем, когда старой записи нет или новая уже стоит: второе — это
+/// повторный запуск, и переносить там нечего.
+#[cfg(windows)]
+pub(super) fn migrate_autostart() {
+    let has = |name: &str| {
+        quiet("reg")
+            .args(["query", RUN_KEY, "/v", name])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if !has(LEGACY_RUN_NAME) {
+        return;
+    }
+    if !has(RUN_NAME) {
+        let _ = set_autostart(true);
+    }
+    let _ = quiet("reg")
+        .args(["delete", RUN_KEY, "/v", LEGACY_RUN_NAME, "/f"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(windows))]
+pub(super) fn migrate_autostart() {}
+
+#[cfg(windows)]
+pub(super) fn autostart() -> bool {
+    quiet("reg")
+        .args(["query", RUN_KEY, "/v", RUN_NAME])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+pub(super) fn set_autostart(enabled: bool) -> Result<bool, String> {
+    let exe = std::env::current_exe().map_err(|e| tf!("не найден свой путь: {}", e))?;
+    let value = format!("\"{}\" --hidden", exe.display());
+    let args: Vec<&str> = match enabled {
+        true => vec![
+            "add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", &value, "/f",
+        ],
+        false => vec!["delete", RUN_KEY, "/v", RUN_NAME, "/f"],
+    };
+    let out = quiet("reg")
+        .args(&args)
+        .output()
+        .map_err(|e| tf!("не удалось править реестр: {}", e))?;
+    // Снятие того, чего нет, — не отказ: тумблер выключен и был выключен.
+    if !out.status.success() && enabled {
+        let detail = String::from_utf8_lossy(&out.stderr);
+        return Err(tf!("реестр не принял запись: {}", detail.trim()));
+    }
+    Ok(enabled)
+}
+
+/// В разработке не на Windows автозапуска нет и подделывать его нечем: окно
+/// показывает тумблер выключенным и не даёт его тронуть.
+#[cfg(not(windows))]
+pub(super) fn autostart() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub(super) fn set_autostart(_enabled: bool) -> Result<bool, String> {
+    Err(t("автозапуск есть только в Windows"))
+}

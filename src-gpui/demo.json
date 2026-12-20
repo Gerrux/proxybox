@@ -1,0 +1,217 @@
+{
+  "tunnel": "up",
+  "profile": "Amsterdam · Reality",
+  "latency_ms": 48,
+  "country": "Нидерланды, Амстердам",
+  "rx": 1288490189,
+  "tx": 241172480,
+  "traffic_at": 1700000000000,
+  "apps": [
+    {
+      "path": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+      "name": "firefox",
+      "enabled": true
+    },
+    {
+      "path": "C:\\Program Files\\Telegram Desktop\\Telegram.exe",
+      "name": "Telegram",
+      "enabled": true
+    },
+    {
+      "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "name": "chrome",
+      "enabled": false
+    },
+    {
+      "path": "C:\\Program Files\\qBittorrent\\qbittorrent.exe",
+      "name": "qbittorrent",
+      "enabled": false
+    }
+  ],
+  "scope": "whitelist",
+  "profiles": [
+    {
+      "name": "Amsterdam · Reality",
+      "kind": "vless",
+      "server": "ams.example.net:443",
+      "plain": false,
+      "favorite": true
+    },
+    {
+      "name": "Резидентный US",
+      "kind": "socks",
+      "server": "203.0.113.7:1080",
+      "plain": true,
+      "favorite": false
+    },
+    {
+      "name": "Мой VPS",
+      "kind": "wireguard",
+      "server": "198.51.100.4:51820",
+      "plain": false,
+      "favorite": false
+    },
+    {
+      "name": "Frankfurt",
+      "kind": "vless",
+      "server": "fra.example.net:443",
+      "plain": false,
+      "favorite": false
+    },
+    {
+      "name": "Helsinki",
+      "kind": "trojan",
+      "server": "hel.example.net:8443",
+      "plain": false,
+      "favorite": false
+    },
+    {
+      "name": "Tokyo",
+      "kind": "hysteria2",
+      "server": "tyo.example.net:443",
+      "plain": false,
+      "favorite": false
+    },
+    {
+      "name": "Singapore",
+      "kind": "vless",
+      "server": "sg.example.net:443",
+      "plain": false,
+      "favorite": false
+    }
+  ],
+  "subscriptions": [
+    {
+      "url": "https://panel.example.net/sub/demo",
+      "name": "Панель",
+      "nodes": [
+        "Frankfurt",
+        "Helsinki",
+        "Tokyo",
+        "Singapore"
+      ],
+      "quota": {
+        "upload": 4294967296,
+        "download": 26843545600,
+        "total": 99857989632,
+        "expire": 1706566400
+      }
+    }
+  ],
+  "lang": "ru",
+  "log": [
+    {
+      "at": 1699989200,
+      "text": "служба слушает \\\\.\\pipe\\proxybox; приложений: 4, профилей: 7",
+      "bad": false
+    },
+    {
+      "at": 1699997000,
+      "text": "подписка обновлена, узлов — 4",
+      "bad": false
+    },
+    {
+      "at": 1699997060,
+      "text": "прогон профилей: отвечают 4 из 6",
+      "bad": false
+    },
+    {
+      "at": 1699999280,
+      "text": "профиль «Amsterdam · Reality»: sing-box запущен, приложений с сетью: 2, у остальных её нет",
+      "bad": false
+    },
+    {
+      "at": 1699999281,
+      "text": "туннель поднят, задержка 48 мс",
+      "bad": false
+    }
+  ],
+  "refreshed_at": 1699997000,
+  "probes": [
+    {
+      "name": "Amsterdam · Reality",
+      "latency_ms": 48,
+      "code": "NL",
+      "country": "Нидерланды, Амстердам",
+      "error": null,
+      "brief": null,
+      "at": 1699997000
+    },
+    {
+      "name": "Резидентный US",
+      "latency_ms": 140,
+      "code": "US",
+      "country": "США, Даллас",
+      "error": null,
+      "brief": null,
+      "at": 1699997000
+    },
+    {
+      "name": "Frankfurt",
+      "latency_ms": 61,
+      "code": "DE",
+      "country": "Германия, Франкфурт-на-Майне",
+      "error": null,
+      "brief": null,
+      "at": 1699997000
+    },
+    {
+      "name": "Helsinki",
+      "latency_ms": 352,
+      "code": "FI",
+      "country": "Финляндия, Хельсинки",
+      "error": null,
+      "brief": null,
+      "at": 1699997000
+    },
+    {
+      "name": "Tokyo",
+      "latency_ms": null,
+      "code": "JP",
+      "country": null,
+      "error": "i/o timeout",
+      "brief": "таймаут",
+      "at": 1699997000
+    }
+  ],
+  "browsers": [],
+  "browser_profiles": [
+    {
+      "name": "Работа",
+      "node": "Frankfurt",
+      "ua": "",
+      "lang": "",
+      "icon": "",
+      "tags": [
+        "work"
+      ],
+      "ephemeral": false,
+      "engine": "chromium",
+      "timezone": "auto",
+      "compatibility": false
+    },
+    {
+      "name": "Shop",
+      "node": "Amsterdam · Reality",
+      "ua": "",
+      "lang": "auto",
+      "icon": "",
+      "tags": [],
+      "ephemeral": true,
+      "engine": "firefox",
+      "timezone": "auto",
+      "compatibility": false
+    }
+  ],
+  "browser_trash": [],
+  "settings": {
+    "refresh": true,
+    "refresh_hours": 12,
+    "probe": "",
+    "singbox": "",
+    "geo": true,
+    "failover": false
+  },
+  "retry_in": null,
+  "testing": null
+}

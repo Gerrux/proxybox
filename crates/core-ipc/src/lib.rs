@@ -1743,6 +1743,7 @@ mod tests {
             // --workspace` её не собирает вовсе. Пропущенный перевод в ней не
             // всплыл бы до сборки на Windows.
             ("src-tauri/src/main.rs", include_str!("../../../src-tauri/src/main.rs")),
+            ("crates/desktop_commands.rs", include_str!("../../desktop_commands.rs")),
         ];
 
         let mut found = 0;

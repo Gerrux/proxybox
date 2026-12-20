@@ -6,6 +6,7 @@ rem ===========================================================================
 chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
+if /i "%~1"=="gpui" goto :gpui
 title proxybox launcher
 
 echo ==========================================================
@@ -64,6 +65,7 @@ echo     [2] Служба + интерфейс в браузере ^(http://127.
 echo     [3] Собрать установщик ^(NSIS^)
 echo     [4] Тесты ядра ^(cargo test^)
 echo     [5] Проверка окружения ^(proxybox doctor^)
+echo     [6] Окно GPUI для уже запущенной службы
 echo ==========================================================
 set "CHOICE="
 set /p "CHOICE=Выбор [2]: "
@@ -74,6 +76,7 @@ if "%CHOICE%"=="2" goto :dev_browser
 if "%CHOICE%"=="3" goto :build
 if "%CHOICE%"=="4" ( echo. & call cargo test --workspace & goto :end )
 if "%CHOICE%"=="5" goto :doctor
+if "%CHOICE%"=="6" goto :gpui
 echo Неизвестный выбор: %CHOICE%
 goto :end
 
@@ -89,6 +92,10 @@ start "proxybox - служба" cmd /k "chcp 65001 >nul && set PG_SINGBOX=%SINGB
 rem Дать службе занять порт до первого запроса от интерфейса.
 timeout /t 2 >nul
 exit /b 0
+
+:gpui
+call "%~dp0run-gpui.bat"
+exit /b %errorlevel%
 
 :dev_tauri
 call :tauri_precheck

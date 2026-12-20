@@ -4,6 +4,8 @@
 
 <h1 align="center">proxybox</h1>
 
+<p align="center"><a href="src-gpui/README.md">Нативный клиент GPUI для Windows</a> · <a href="preview-gpui.bat">Деморежим</a></p>
+
 <p align="center">Корпус со сквозным лазом: у трафика есть ровно один проход, и он наш.</p>
 
 <p align="center"><a href="https://gerrux.github.io/proxybox/">Сайт</a> · <a href="https://github.com/Gerrux/proxybox/releases">Скачать</a> · <a href="docs/">Документация</a> · <a href="docs/brand.md">Фирменный стиль</a></p>
