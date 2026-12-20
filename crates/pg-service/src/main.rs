@@ -11,10 +11,10 @@ mod service;
 
 use core_ipc::{
     dir_name, t, tf, App, BrowserProfile, TrashedBrowser, Conn, Endpoint, Listener, LogLine, Probe, ProfileInfo,
-    Pulse, Quota, Request, Response, Scope, Settings, Status, Stream, Subscription, TestRun,
+    Pulse, Quota, Request, Response, Scope, Settings, Status, Stream, Subscription, TestPhase, TestRun,
     Tunnel as TunnelState,
 };
-use core_tunnel::{build_config, Options, Tunnel as Process};
+use core_tunnel::{build_config, GeoLookup, Options, Tunnel as Process};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -104,10 +104,7 @@ static PROBE_LOCK: Mutex<()> = Mutex::new(());
 /// завис. Шесть параллельных sing-box — это шесть процессов по паре десятков
 /// мегабайт на несколько секунд, и то же самое за минуту с небольшим.
 ///
-/// Не больше: каждый воркер — свой sing-box, а живые узлы ещё и спрашивают
-/// страну у третьей стороны, и та считает флудом полсотни запросов в минуту.
-/// Частоту этих запросов держит `core_tunnel` (`GEO_SPACING`), а не число
-/// воркеров, но и раздувать очередь к нему незачем. Сторож —
+/// Каждый воркер запускает отдельный sing-box. Сторож —
 /// `a_probe_run_measures_in_parallel_but_in_separate_dirs`.
 const PROBE_WORKERS: usize = 6;
 
@@ -2821,6 +2818,10 @@ fn handle(svc: &Mutex<Service>, req: Request) -> Response {
     if let Request::SingboxLog = &req {
         return Response::SingboxLog { lines: core_tunnel::log_tail(&dir()) };
     }
+    // Второй прогон ждёт вне замка службы, прежде чем снять список профилей
+    // и опубликовать свой прогресс. У прогонов общие рабочие каталоги.
+    let _one_at_a_time = matches!(&req, Request::TestProfiles { .. })
+        .then(|| PROBE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     let mut s = lock(svc);
     // Пульс — вырезка из того же статуса и с той же прополкой сеансов: окно
     // спрашивает теперь в основном его, и умерший сеанс иначе висел бы в
@@ -3295,28 +3296,20 @@ fn handle(svc: &Mutex<Service>, req: Request) -> Response {
                     None => Response::Status(s.status.clone()),
                 };
             }
-            // Бегунок взводится до того, как замок отпущен: окно спрашивает
-            // статус раз в две секунды, и первый же ответ обязан сказать, что
-            // прогон пошёл. Прогон на сотне узлов идёт минуты, и всё это время
-            // единственным его признаком была погасшая кнопка.
-            s.status.testing = Some(TestRun { done: 0, total: profiles.len() });
-            drop(s);
-            // Свой каталог: в общем с туннелем прогон добил бы по singbox.pid
-            // ровно тот процесс, который проверяет. По той же причине прогон
-            // должен быть один: каталог probe/ у них общий, и два параллельных
-            // прогона добивают друг друга — рабочие профили выглядели бы
-            // сломанными. Второй ждёт, а не получает отказ: он всё равно шёл за
-            // свежими числами и дождётся именно их.
-            let _one_at_a_time = PROBE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let probe_dir = dir().join("probe");
-            // Точка выхода — та же третья сторона и тот же выключатель, что у
-            // живого туннеля. Воркеров несколько, и живые узлы отвечали бы ей
-            // залпом — частоту запросов к ней держит `core_tunnel`
-            // (`GEO_SPACING`), а не порядок обхода.
-            let (geo, target) = {
-                let s = lock(svc);
-                (s.status.settings.geo, s.status.settings.probe.clone())
+            let all = profiles.len();
+            s.status.testing = Some(TestRun {
+                done: 0,
+                total: all,
+                profiles: profiles.iter().map(|(name, _)| (name.clone(), TestPhase::Queued)).collect(),
+            });
+            let geo = match (s.status.settings.geo, all) {
+                (false, _) => GeoLookup::Disabled,
+                (true, 1) => GeoLookup::Wait,
+                (true, _) => GeoLookup::IfReady,
             };
+            let target = s.status.settings.probe.clone();
+            drop(s);
+            let probe_dir = dir().join("probe");
             // Итог каждого узла кладётся в состояние сразу, а не копится до
             // конца прогона. Узел стоит до `measure`-таймаута, и подписка на
             // полсотни — это минуты бегунка без единой цифры: человек не знает,
@@ -3337,17 +3330,18 @@ fn handle(svc: &Mutex<Service>, req: Request) -> Response {
             // писал только этот sing-box про этот узел, и «последнее от
             // sing-box» здесь — не подсказка, как у живого туннеля, а сама
             // причина. Из неё же считается короткое слово для строки списка.
-            let all = profiles.len();
             let queue = Mutex::new(std::collections::VecDeque::from(profiles));
-            let done = std::sync::atomic::AtomicUsize::new(0);
             let live = std::sync::atomic::AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for worker in 0..PROBE_WORKERS.min(all) {
-                    let (queue, done, live, target) = (&queue, &done, &live, &target);
+                    let (queue, live, target) = (&queue, &live, &target);
                     let worker_dir = probe_dir.join(worker.to_string());
                     scope.spawn(move || loop {
                         let next = queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).pop_front();
                         let Some((name, node)) = next else { break };
+                        if let Some(run) = &mut lock(svc).status.testing {
+                            run.profiles.insert(name.clone(), TestPhase::Running);
+                        }
                         let (host, port) = probe_target(target, &node);
                         let (latency, exit, error, brief) =
                             match core_tunnel::measure(&node, &worker_dir, (&host, port), geo) {
@@ -3362,14 +3356,15 @@ fn handle(svc: &Mutex<Service>, req: Request) -> Response {
                                     (None, None, Some(error), Some(brief))
                                 }
                             };
-                        live.fetch_add(usize::from(latency.is_some()), std::sync::atomic::Ordering::Relaxed);
-                        let finished = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                        // Не замена списка, а обновление: прогон переписывает
-                        // задержку и отказ, но страну неответившего оставляет —
-                        // она от того, что узел сегодня молчит, не изменилась.
                         let mut s = lock(svc);
-                        remember(&mut s.status.probes, &name, latency, exit, error, brief);
-                        s.status.testing = Some(TestRun { done: finished, total: all });
+                        if s.profiles.get(&name) == Some(&node) {
+                            live.fetch_add(usize::from(latency.is_some()), std::sync::atomic::Ordering::Relaxed);
+                            remember(&mut s.status.probes, &name, latency, exit, error, brief);
+                        }
+                        if let Some(run) = &mut s.status.testing {
+                            run.profiles.remove(&name);
+                            run.done += 1;
+                        }
                     });
                 }
             });

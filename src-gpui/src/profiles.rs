@@ -1,5 +1,5 @@
 use super::*;
-use core_ipc::{Probe, ProfileInfo, Subscription};
+use core_ipc::{Probe, ProfileInfo, Subscription, TestPhase};
 use std::collections::{HashMap, HashSet};
 
 const SEARCH: &str = "profiles-search";
@@ -2181,7 +2181,22 @@ impl Shell {
                 );
             }
         }
-        if let Some(probe) = probe {
+        let phase = status
+            .and_then(|s| s.testing.as_ref())
+            .and_then(|run| run.profiles.get(name));
+        let verdict_cell = div()
+            .id(format!("profiles-verdict-{name}"))
+            .w(px(if self.profile_pane_width() < 760. {
+                64.
+            } else {
+                96.
+            }))
+            .flex_shrink_0()
+            .text_right()
+            .truncate()
+            .font_family("Geist Mono")
+            .text_size(px(12.));
+        el = el.child(if let (None, Some(probe)) = (phase, probe) {
             let (verdict, hint, color) = if let Some(ms) = probe.latency_ms {
                 let hint = self
                     .profile_ago(probe.at)
@@ -2214,24 +2229,30 @@ impl Shell {
                     self.p.fault,
                 )
             };
-            el = el.child(
-                div()
-                    .id(format!("profiles-verdict-{name}"))
-                    .w(px(if self.profile_pane_width() < 760. {
-                        64.
-                    } else {
-                        96.
-                    }))
-                    .flex_shrink_0()
-                    .text_right()
-                    .truncate()
-                    .font_family("Geist Mono")
-                    .text_size(px(12.))
-                    .text_color(color)
-                    .tooltip(tip(hint))
-                    .child(verdict),
-            );
-        }
+            verdict_cell.text_color(color).tooltip(tip(hint)).child(verdict)
+        } else if phase == Some(&TestPhase::Running) {
+            let indicator = div().text_size(px(10.)).text_color(self.p.accent).child("•••");
+            verdict_cell
+                .tooltip(tip(self.t("probeRunning")))
+                .child(if cx.reduce_motion() {
+                    indicator.into_any_element()
+                } else {
+                    indicator
+                        .with_animation(
+                            format!("profiles-probe-motion-{name}"),
+                            Animation::new(Duration::from_millis(1200)).repeat(),
+                            |indicator, t| indicator.opacity(0.65 + 0.35 * (std::f32::consts::TAU * t).cos()),
+                        )
+                        .into_any_element()
+                })
+        } else {
+            let hint = if phase == Some(&TestPhase::Queued) {
+                "probeQueued"
+            } else {
+                "probeUntested"
+            };
+            verdict_cell.text_color(self.p.muted).tooltip(tip(self.t(hint))).child("—")
+        });
         el = el
             .child(
                 self.profile_menu_button(format!("profiles-node-menu-{name}"), items, cx)

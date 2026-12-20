@@ -88,7 +88,7 @@ fn ipc(req: Request) -> Result<Response, String> {
                 s.rx_rate = p.rx_rate;
                 s.tx_rate = p.tx_rate;
                 s.retry_in = p.retry_in;
-                s.testing = p.testing;
+                s.testing = p.testing.clone();
                 *at = Instant::now();
             }
         }

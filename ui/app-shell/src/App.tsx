@@ -102,6 +102,7 @@ export function App() {
   // настройках, и шаги, сбывшиеся там, иначе не запомнились бы.
   useWelcomeDone(flyout ? null : status);
 
+  const coldRef = useRef<number | null>(null);
   const send =useCallback(async (req: Request, local = false): Promise<Response | null> => {
     try {
       const r = await call(req);
@@ -117,6 +118,9 @@ export function App() {
       // последним полным статусом.
       if (r.reply === "pulse") {
         const p = r.data;
+        // Если вместе с прогрессом сменились результаты, их привезёт
+        // следующий полный статус. До него сохраняем прежние статусы строк.
+        const sameResults = p.cold === coldRef.current;
         setStatus(
           (was) =>
             was && {
@@ -131,7 +135,7 @@ export function App() {
               rx_rate: p.rx_rate,
               tx_rate: p.tx_rate,
               retry_in: p.retry_in,
-              testing: p.testing,
+              testing: sameResults ? p.testing : was.testing,
             },
         );
       }
@@ -151,14 +155,14 @@ export function App() {
   // окно идёт, когда отпечаток холодной части (`cold`) сменился или статуса
   // ещё нет вовсе. Отпечаток запоминается вместе с пульсом, а не с ответом:
   // сменившееся между пульсом и статусом всплывёт следующим пульсом.
-  const coldRef = useRef<number | null>(null);
   const haveStatus = status !== null;
   const refresh = useCallback(async () => {
     if (!haveStatus) return send({ cmd: "status" });
     const r = await send({ cmd: "pulse" });
     if (r?.reply === "pulse" && r.data.cold !== coldRef.current) {
-      coldRef.current = r.data.cold;
-      return send({ cmd: "status" });
+      const snapshot = await send({ cmd: "status" });
+      if (snapshot?.reply === "status") coldRef.current = r.data.cold;
+      return snapshot;
     }
     return r;
   }, [send, haveStatus]);

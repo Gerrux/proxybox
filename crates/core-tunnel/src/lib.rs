@@ -919,9 +919,8 @@ fn free_port() -> io::Result<u16> {
 /// не осталось ни одного. Разводило их правило по `process_path`, а оно и есть
 /// то, за что платила вся машина, — размен записан в `docs/limitations.md`.
 ///
-/// `geo` — спрашивать ли заодно точку выхода. Решает это служба (`PG_GEO`):
-/// адрес наружу один на весь проект, и распоряжаться им должно одно место.
-pub fn measure(node: &Value, dir: &Path, target: (&str, u16), geo: bool) -> io::Result<(u32, Option<Exit>)> {
+/// `geo` задаёт, можно ли ждать геосервис после замера задержки.
+pub fn measure(node: &Value, dir: &Path, target: (&str, u16), geo: GeoLookup) -> io::Result<(u32, Option<Exit>)> {
     // Порт нам выдало ядро и тут же отпустило, а занять его до sing-box успевает
     // кто угодно. Такой отказ — не свойство узла, а невезение, и показывать его
     // человеку как неисправный узел значит врать в единственной колонке, ради
@@ -936,10 +935,10 @@ pub fn measure(node: &Value, dir: &Path, target: (&str, u16), geo: bool) -> io::
     // ради неё дороже самой пробы. Спрашиваем только у ответившего профиля —
     // через мёртвый некого. Не узнали — не показываем: вердикт профиля решает
     // задержка, а не страна.
-    let country = match (&result, geo) {
-        (Ok(_), true) => {
-            geo_gate();
-            exit_country(socks).ok()
+    let country = match geo {
+        GeoLookup::Wait if result.is_ok() && geo_gate(true) => exit_country(socks).ok(),
+        GeoLookup::IfReady if result.is_ok() && geo_gate(false) => {
+            exit_country_with_timeout(socks, BULK_GEO_TIMEOUT).ok()
         }
         _ => None,
     };
@@ -949,25 +948,40 @@ pub fn measure(node: &Value, dir: &Path, target: (&str, u16), geo: bool) -> io::
     result.map(|ms| (ms, country))
 }
 
+#[derive(Clone, Copy)]
+pub enum GeoLookup {
+    Disabled,
+    IfReady,
+    Wait,
+}
+
 /// Не чаще одного вопроса о стране в `GEO_SPACING`. Прогон профилей идёт
 /// несколькими sing-box разом, и живые узлы спрашивали бы третью сторону
-/// залпом, а та отвечает отказом на полсотни запросов в минуту — и отказ этот
-/// выглядел бы как узел без страны. Полторы секунды — это сорок в минуту, с
-/// запасом под живой туннель, который спрашивает то же самое на подъёме.
-/// Ждут под замком, то есть по очереди: так и задумано, очередь и есть
-/// ограничитель. Сторож — `parallel_probes_do_not_flood_the_geo_service`.
+/// залпом. При массовом прогоне ограничение пропускает геозапрос, если
+/// пришлось бы ждать, чтобы очередь замеров продолжала двигаться.
 const GEO_SPACING: Duration = Duration::from_millis(1500);
+const BULK_GEO_TIMEOUT: Duration = Duration::from_secs(2);
 static GEO_LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
-fn geo_gate() {
-    let mut last = GEO_LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+fn geo_gate(wait: bool) -> bool {
+    let mut last = if wait {
+        GEO_LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    } else if let Ok(last) = GEO_LAST.try_lock() {
+        last
+    } else {
+        return false;
+    };
     if let Some(at) = *last {
-        let wait = GEO_SPACING.saturating_sub(at.elapsed());
-        if !wait.is_zero() {
-            std::thread::sleep(wait);
+        let remaining = GEO_SPACING.saturating_sub(at.elapsed());
+        if !remaining.is_zero() {
+            if !wait {
+                return false;
+            }
+            std::thread::sleep(remaining);
         }
     }
     *last = Some(Instant::now());
+    true
 }
 
 /// Проверочный sing-box: без TUN, на свободных портах. Отдельно от `measure`
@@ -1033,7 +1047,11 @@ pub const GEO_HOST: &str = "ip-api.com";
 /// узла до сервиса страну можно подделать. Если это станет важно, менять на
 /// https://www.cloudflare.com/cdn-cgi/trace, но это тянет TLS-стек в зависимости.
 pub fn exit_country(socks_port: u16) -> io::Result<Exit> {
-    let mut s = socks5_connect(socks_port, (GEO_HOST, 80))?;
+    exit_country_with_timeout(socks_port, PROBE_TIMEOUT)
+}
+
+fn exit_country_with_timeout(socks_port: u16, timeout: Duration) -> io::Result<Exit> {
+    let mut s = socks5_connect_with_timeout(socks_port, (GEO_HOST, 80), timeout)?;
     s.write_all(
         format!(
             "GET /json/?fields=status,message,country,countryCode,city&lang=ru HTTP/1.0\r\n\
@@ -1241,11 +1259,15 @@ fn parse_conn(c: &Value, owner_of: &dyn Fn(&'static str, u16, &str) -> Option<St
 
 /// SOCKS5 CONNECT через локальный вход sing-box. Отдаёт установленный поток:
 /// проба его сразу закрывает, запрос страны — пишет в него дальше.
-fn socks5_connect(port: u16, (host, target_port): (&str, u16)) -> io::Result<TcpStream> {
+fn socks5_connect(port: u16, target: (&str, u16)) -> io::Result<TcpStream> {
+    socks5_connect_with_timeout(port, target, PROBE_TIMEOUT)
+}
+
+fn socks5_connect_with_timeout(port: u16, (host, target_port): (&str, u16), timeout: Duration) -> io::Result<TcpStream> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = TcpStream::connect_timeout(&addr, PROBE_TIMEOUT)?;
-    s.set_read_timeout(Some(PROBE_TIMEOUT))?;
-    s.set_write_timeout(Some(PROBE_TIMEOUT))?;
+    let mut s = TcpStream::connect_timeout(&addr, timeout)?;
+    s.set_read_timeout(Some(timeout))?;
+    s.set_write_timeout(Some(timeout))?;
 
     s.write_all(&[0x05, 0x01, 0x00])?; // версия 5, один метод: без аутентификации
     let mut hello = [0u8; 2];
@@ -1290,8 +1312,12 @@ mod tests {
     #[test]
     fn parallel_probes_do_not_flood_the_geo_service() {
         assert!(GEO_SPACING >= Duration::from_millis(60_000 / 45 + 1), "чаще 45 в минуту — отказ сервиса");
-        let body = include_str!("lib.rs").split("pub fn measure(").nth(1).and_then(|s| s.split("\nfn ").next()).expect("measure");
-        assert!(body.contains("geo_gate();"), "страну спрашивают, не выждав очередь");
+        let mut last = GEO_LAST.lock().unwrap();
+        *last = None;
+        assert!(!geo_gate(false), "массовый прогон не ждёт освобождения замка");
+        drop(last);
+        assert!(geo_gate(false), "первый запрос проходит");
+        assert!(!geo_gate(false), "следующий запрос пропускается до истечения интервала");
     }
     use std::collections::BTreeMap;
 
@@ -2220,7 +2246,7 @@ mod tests {
         let dir = std::env::temp_dir().join("pg-measure-test");
         let dead_port = free_port().unwrap();
         let dead = json!({ "type": "trojan", "server": "127.0.0.1", "server_port": dead_port, "password": "p" });
-        assert!(measure(&dead, &dir, ("127.0.0.1", dead_port), false).is_err(), "мёртвый узел обязан стать ошибкой");
+        assert!(measure(&dead, &dir, ("127.0.0.1", dead_port), GeoLookup::Disabled).is_err(), "мёртвый узел обязан стать ошибкой");
         assert_ne!(free_port().unwrap(), 0, "порт должен быть настоящим");
     }
 
