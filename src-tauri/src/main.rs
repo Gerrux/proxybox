@@ -169,7 +169,7 @@ fn open_browser(
     timezone: String,
     compatibility: bool,
 ) -> Result<(), String> {
-    desktop_commands::open_browser(port, profile, ua, lang, color, once, engine, timezone, compatibility)
+    desktop_commands::open_browser(port, profile, ua, lang, color, once, engine, timezone, compatibility, None)
 }
 
 #[tauri::command(async)]

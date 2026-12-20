@@ -422,7 +422,7 @@ function Editor({
           <Field
             icon="browser"
             label={s.browserEngine}
-            hint={draft.compatibility ? s.browserCompatibleEngineHint : draft.engine === "firefox" ? s.browserFirefoxHint : s.browserChromiumHint}
+            hint={draft.engine === "helium" ? s.browserHeliumUnavailable : draft.compatibility ? s.browserCompatibleEngineHint : draft.engine === "firefox" ? s.browserFirefoxHint : s.browserChromiumHint}
           >
             <select
               value={draft.engine}
@@ -431,6 +431,7 @@ function Editor({
             >
               <option value="chromium">Chromium</option>
               <option value="firefox">{draft.compatibility ? "Firefox" : s.browserFirefox}</option>
+              {draft.engine === "helium" && <option value="helium">Helium</option>}
             </select>
           </Field>
           <label className="flex items-start gap-2 text-sm">
@@ -821,7 +822,9 @@ export function Browsers({
                       </span>
                       {/* Личность целиком в строку не влезает никогда, а знать
                           про неё надо ровно одно: подменена она или настоящая. */}
-                      {item.compatibility ? (
+                      {item.engine === "helium" ? (
+                        <span className="min-w-0 truncate" title={s.browserHeliumUnavailable}>Helium</span>
+                      ) : item.compatibility ? (
                         <span className="min-w-0 truncate" title={s.browserCompatibilityHint}>
                           {s.browserCompatibilityMark}
                         </span>
@@ -838,8 +841,8 @@ export function Browsers({
                   </div>
                   <Button
                     variant="ghost"
-                    disabled={gone}
-                    title={gone ? s.browserNodeGone : s.browserOpenHint(item.node)}
+                    disabled={gone || item.engine === "helium"}
+                    title={item.engine === "helium" ? s.browserHeliumUnavailable : gone ? s.browserNodeGone : s.browserOpenHint(item.node)}
                     onClick={() =>
                       browse(
                         { ...item, lang: acceptLanguage(item.lang, code), timezone: item.timezone ? timeZone(item.timezone, code) : "" },

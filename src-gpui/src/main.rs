@@ -11,6 +11,8 @@ mod conns;
 mod demo;
 #[path = "../../crates/desktop_commands.rs"]
 mod desktop_commands;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod helium;
 mod flags;
 mod flyout;
 mod input;

@@ -2,8 +2,9 @@
 use super::quiet;
 use core_ipc::{Request, call, t, tf};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     io,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -55,8 +56,13 @@ pub(super) fn open_logs() -> Result<(), String> {
 /// Имя каталога считает `core_ipc::dir_name` — та же функция, что и у службы:
 /// чистка символов у обоих одинаковая, и два профиля с именами «a/b» и «a-b» не
 /// делят один каталог.
-fn session_dir(profile: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
+fn session_dir(profile: &str) -> PathBuf {
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default());
+    browser_directory(&local, profile)
+}
+
+pub(super) fn browser_directory(local: &Path, profile: &str) -> PathBuf {
+    local
         .join("proxybox")
         .join("browser")
         .join(core_ipc::dir_name(profile))
@@ -97,10 +103,10 @@ fn session_dir(profile: &str) -> std::path::PathBuf {
 /// работающего браузера значило бы испортить ему профиль на ходу. Вкладки
 /// одноразовому не восстанавливаются — восстанавливать нечего.
 ///
-/// `engine` — `chromium` или `firefox` (`core_ipc::Engine`). Firefox берёт
+/// Firefox берёт
 /// прокси не из аргументов, а из `user.js` своего профиля
 /// (`core_apps::firefox_user_js`), и профиль этот лежит подкаталогом `firefox`
-/// в том же каталоге сеанса: стирание и корзина остаются одними на оба движка.
+/// в том же каталоге сеанса. Helium хранит данные в подкаталоге `helium`.
 ///
 /// `timezone` — IANA-имя часового пояса, уже раскрытое окном из «авто»; пусто —
 /// системный. Chromium его, как и `Sec-CH-UA` и запрет геолокации, получает не
@@ -127,9 +133,23 @@ pub(super) fn open_browser(
     engine: String,
     timezone: String,
     compatibility: bool,
+    helium: Option<PathBuf>,
 ) -> Result<(), String> {
+    let managed = engine == "helium";
+    if managed && helium.is_none() {
+        return Err(t("Helium поддерживается в окне ProxyBox для Windows x64"));
+    }
     let data = session_dir(&profile);
-    let open = waiting().lock().is_ok_and(|w| w.contains(&profile));
+    let data = if managed { data.join("helium") } else { data };
+    let mut running = waiting().lock().unwrap_or_else(|e| e.into_inner());
+    let old = running.get(&profile);
+    if old.is_some_and(|(old_engine, old_port)| {
+        (managed || old_engine == "helium") && (old_engine != &engine || *old_port != port)
+    }) {
+        return Err(t("Закройте окно профиля, чтобы сменить движок или восстановить маршрут"));
+    }
+    let open = old.is_some();
+    let compatibility = compatibility || managed;
     let firefox = engine == "firefox";
     // Второй Firefox на занятом профиле не открывает вкладку, как Chromium, а
     // показывает «Firefox уже запущен»: окно и так открыто, делать нечего.
@@ -171,16 +191,17 @@ pub(super) fn open_browser(
             .arg("-wait-for-browser");
         (browser.path, command)
     } else {
-        let browser = core_apps::browser().ok_or_else(|| {
-            t("браузер на Chromium не найден: нужен Chrome, Edge, Brave или Яндекс")
-        })?;
-        set_accept_language(&data, &lang);
-        let mut command = quiet(&browser.path);
-        command
-            .arg(format!("--proxy-server=socks5://127.0.0.1:{port}"))
-            .arg(format!("--user-data-dir={}", data.display()))
-            .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-            .arg("--no-first-run");
+        let path = if let Some(helium) = helium {
+            helium
+        } else {
+            PathBuf::from(core_apps::browser().ok_or_else(|| {
+                t("браузер на Chromium не найден: нужен Chrome, Edge, Brave или Яндекс")
+            })?.path)
+        };
+        if !managed || !open {
+            set_accept_language(&data, &lang);
+        }
+        let mut command = chromium_command(&path, &data, port, managed);
         if !once {
             command.arg("--restore-last-session");
         }
@@ -196,7 +217,7 @@ pub(super) fn open_browser(
         if let Some(pipes) = &pipes {
             command.args(&pipes.args);
         }
-        (browser.path, command)
+        (path.to_string_lossy().into_owned(), command)
     };
     let profile_for_icon = profile.clone();
     let mut child = command.spawn().map_err(|e| format!("{path}: {e}"))?;
@@ -230,20 +251,39 @@ pub(super) fn open_browser(
     // сирота на один сеанс: без TUN, без правил, никуда не маршрутизирует;
     // апгрейд — сообщать службе время жизни сеанса и гасить по молчанию, но
     // тогда придётся выдумывать «молчание» для окна, которое просто открыто.
-    if waiting()
-        .lock()
-        .is_ok_and(|mut w| w.insert(profile.clone()))
-    {
+    if !open {
+        running.insert(profile.clone(), (engine, port));
         std::thread::spawn(move || {
             let _ = child.wait();
             if once {
-                let _ = wipe(&session_dir(&profile));
+                let _ = wipe(&data);
             }
-            let _ = waiting().lock().map(|mut w| w.remove(&profile));
-            let _ = call(&Request::BrowseStop { profile });
+            let mut running = waiting().lock().unwrap_or_else(|e| e.into_inner());
+            let _ = call(&Request::BrowseStop { profile: profile.clone() });
+            running.remove(&profile);
         });
     }
     Ok(())
+}
+
+pub(super) fn chromium_command(
+    executable: &Path,
+    data: &Path,
+    port: u16,
+    managed: bool,
+) -> std::process::Command {
+    let mut command = quiet(executable);
+    let mut data_option = std::ffi::OsString::from("--user-data-dir=");
+    data_option.push(data);
+    command
+        .arg(format!("--proxy-server=socks5://127.0.0.1:{port}"))
+        .arg(data_option)
+        .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+        .arg("--no-first-run");
+    if managed {
+        command.args(["--proxy-bypass-list=<-loopback>", "--disable-quic"]);
+    }
+    command
 }
 
 /// `Accept-Language` Chromium берёт из настроек профиля, а не из аргументов, —
@@ -414,8 +454,8 @@ fn paint_icon(pid: u32, data: &std::path::Path, profile: &str, color: &str) {
 /// Профили, за окнами которых уже кто-то ждёт. Своё состояние оболочке иметь не
 /// положено, и это не оно: правда о сеансах живёт в службе, здесь — только
 /// список собственных потоков, чтобы их не заводилось по одному на нажатие.
-fn waiting() -> &'static Mutex<HashSet<String>> {
-    static WAITING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+fn waiting() -> &'static Mutex<HashMap<String, (String, u16)>> {
+    static WAITING: OnceLock<Mutex<HashMap<String, (String, u16)>>> = OnceLock::new();
     WAITING.get_or_init(Mutex::default)
 }
 

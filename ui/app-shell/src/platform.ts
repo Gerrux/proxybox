@@ -79,7 +79,7 @@ export type BrowserProfile = {
 };
 
 /** Движок окна браузерного профиля — `core_ipc::Engine`. */
-export type Engine = "chromium" | "firefox";
+export type Engine = "chromium" | "firefox" | "helium";
 
 /** Браузерный профиль в корзине: удалён, но каталог с входами ещё лежит. */
 export type TrashedBrowser = { profile: BrowserProfile; at: number };
@@ -444,6 +444,9 @@ export async function openLogs(): Promise<void> {
  *  ему не завести. Она же дожидается закрытия окна и гасит сеанс, поэтому
  *  «закрыть» отсюда не вызывается вовсе. */
 export async function browse(profile: BrowserProfile, color: string): Promise<void> {
+  if (profile.engine === "helium") {
+    throw new Error("Helium доступен в окне ProxyBox для Windows x64");
+  }
   const r = await call({ cmd: "browse", arg: { profile: profile.name } });
   if (r.reply !== "proxy") {
     throw new Error(r.reply === "error" ? r.data.message : "служба не вернула порт");

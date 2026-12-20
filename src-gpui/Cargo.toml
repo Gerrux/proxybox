@@ -33,6 +33,14 @@ core-tunnel-settings = { path = "../crates/core-tunnel-settings" }
 tray-icon = {version="0.21",default-features=false}
 windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_System_Threading","Win32_Security","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_Networking_WinInet","Win32_System_Registry","Win32_System_SystemInformation"]}
 
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+sha2 = "0.10"
+tempfile = "3"
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dev-dependencies]
+core-tunnel = { path = "../crates/core-tunnel" }
+
 [profile.dev]
 debug = 0
 

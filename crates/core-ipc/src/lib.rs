@@ -363,6 +363,7 @@ pub enum Engine {
     #[default]
     Chromium,
     Firefox,
+    Helium,
 }
 
 /// Браузерный профиль в корзине: удалённый, но ещё не стёртый. Каталог с его
@@ -1923,11 +1924,12 @@ mod tests {
     fn the_frontend_knows_the_same_engines() {
         let ts = include_str!("../../../ui/app-shell/src/platform.ts");
         let line = ts.lines().find(|l| l.starts_with("export type Engine")).expect("тип движка в platform.ts");
-        for engine in [Engine::Chromium, Engine::Firefox] {
+        let engines = [Engine::Chromium, Engine::Firefox, Engine::Helium];
+        for engine in engines {
             let name = serde_json::to_string(&engine).unwrap();
             assert!(line.contains(&name), "движка {name} нет в platform.ts: {line}");
         }
-        assert_eq!(line.matches('"').count() / 2, 2, "движков ровно два: {line}");
+        assert_eq!(line.matches('"').count() / 2, engines.len(), "списки движков должны совпасть: {line}");
     }
 
     /// То же и по той же причине про языки: строки `"ru"`/`"en"`/`"fa"` окно

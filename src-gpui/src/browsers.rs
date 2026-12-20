@@ -83,6 +83,7 @@ pub(super) struct State {
     choice_scroll: ScrollHandle,
     visible_choices: Vec<String>,
     purging: BTreeSet<String>,
+    starting: BTreeSet<String>,
     menu: Option<(Point<Pixels>, BrowserProfile, bool)>,
     purge_armed: Option<String>,
     menu_armed: bool,
@@ -255,10 +256,10 @@ fn avatar(profile: &BrowserProfile, size: f32) -> Div {
         )
 }
 fn engine(e: Engine) -> &'static str {
-    if e == Engine::Firefox {
-        "firefox"
-    } else {
-        "chromium"
+    match e {
+        Engine::Chromium => "chromium",
+        Engine::Firefox => "firefox",
+        Engine::Helium => "helium",
     }
 }
 
@@ -311,32 +312,38 @@ fn mode(value: &str) -> &str {
 }
 
 impl Shell {
-    pub(super) fn browse(
+    fn browse(
         &mut self,
         profile: BrowserProfile,
         color: String,
+        helium: Option<std::path::PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        let name = profile.name.clone();
+        let had_route = self.status.as_ref().is_some_and(|s| s.browsers.contains(&name));
         self.act_then(
             Request::Browse {
-                profile: profile.name.clone(),
+                profile: name.clone(),
             },
             cx,
             move |s, response, cx| {
                 if s.demo {
+                    s.browsers.starting.remove(&name);
+                    cx.notify();
                     return;
                 }
                 let Some(Response::Proxy { port }) = response else {
+                    s.browsers.starting.remove(&name);
                     if !matches!(response, Some(Response::Error { .. })) {
                         s.error = Some(s.t("serviceDown"));
-                        cx.notify();
                     }
+                    cx.notify();
                     return;
                 };
                 let task = cx.background_executor().spawn(async move {
-                    open_browser(
+                    let result = open_browser(
                         port,
-                        profile.name,
+                        profile.name.clone(),
                         profile.ua,
                         profile.lang,
                         color,
@@ -344,15 +351,22 @@ impl Shell {
                         engine(profile.engine).into(),
                         profile.timezone,
                         profile.compatibility,
-                    )
+                        helium,
+                    );
+                    if result.is_err() && profile.engine == Engine::Helium && !had_route {
+                        let _ = core_ipc::call(&Request::BrowseStop { profile: profile.name });
+                    }
+                    result
                 });
                 cx.spawn(async move |entity, cx| {
-                    if let Err(error) = task.await {
-                        let _ = entity.update(cx, |s, cx| {
+                    let result = task.await;
+                    let _ = entity.update(cx, |s, cx| {
+                        s.browsers.starting.remove(&name);
+                        if let Err(error) = result {
                             s.error = Some(error);
-                            cx.notify();
-                        });
-                    }
+                        }
+                        cx.notify();
+                    });
                 })
                 .detach();
             },
@@ -498,7 +512,52 @@ impl Shell {
         );
     }
 
-    fn open_browser_profile(&mut self, mut profile: BrowserProfile, cx: &mut Context<Self>) {
+    fn open_browser_profile(&mut self, profile: BrowserProfile, cx: &mut Context<Self>) {
+        if profile.engine == Engine::Helium && !cfg!(all(windows, target_arch = "x86_64")) {
+            self.error = Some(self.t("browserHeliumUnavailable"));
+            cx.notify();
+            return;
+        }
+        let name = profile.name.clone();
+        if !self.browsers.starting.insert(name.clone()) {
+            return;
+        }
+        self.error = None;
+        cx.notify();
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if profile.engine == Engine::Helium && !self.demo {
+            // Поднимаем маршрут после установки, чтобы минутная загрузка архива
+            // не создавала ложное состояние «открыт» и не держала прокси.
+            let task = cx.background_executor().spawn(async { crate::helium::ensure() });
+            cx.spawn(async move |entity, cx| {
+                let result = task.await;
+                let _ = entity.update(cx, |s, cx| {
+                    let current = s.status.as_ref()
+                        .and_then(|status| status.browser_profiles.iter().find(|p| p.name == name))
+                        .filter(|profile| profile.engine == Engine::Helium)
+                        .cloned();
+                    if let (Ok(path), Some(profile)) = (&result, current) {
+                        s.launch_browser_profile(profile, Some(path.clone()), cx);
+                        return;
+                    }
+                    s.browsers.starting.remove(&name);
+                    if let Err(error) = result {
+                        s.error = Some(s.tr("browserHeliumError", &[&error.to_string()]));
+                    }
+                    cx.notify();
+                });
+            }).detach();
+            return;
+        }
+        self.launch_browser_profile(profile, None, cx);
+    }
+
+    fn launch_browser_profile(
+        &mut self,
+        mut profile: BrowserProfile,
+        helium: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         let code = self.browser_code(&profile.node);
         if profile.lang == "auto" {
             profile.lang = language(&code).into();
@@ -507,7 +566,7 @@ impl Shell {
             profile.timezone = zone(&code).into();
         }
         let color = format!("#{:06x}", color(&profile));
-        self.browse(profile, color, cx);
+        self.browse(profile, color, helium, cx);
     }
 
     fn browser_new_button(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -610,6 +669,7 @@ impl Shell {
             }
             matched += 1;
             let live = open.contains(&item.name);
+            let starting = self.browsers.starting.contains(&item.name);
             let gone = !nodes.iter().any(|n| n.name == item.node);
             let profile = item.clone();
             let right = item.clone();
@@ -627,7 +687,9 @@ impl Shell {
                         .child(tag.clone()),
                 );
             }
-            let ident = if item.compatibility {
+            let ident = if item.engine == Engine::Helium {
+                "Helium".into()
+            } else if item.compatibility {
                 self.t("browserCompatibilityMark")
             } else if item.engine == Engine::Firefox {
                 self.t("browserFirefox")
@@ -735,14 +797,16 @@ impl Shell {
                             ),
                     )
                     .child(
-                        self.btn(format!("browser-open-{i}"), self.t("browserOpen"), false)
-                            .tooltip(tip(if gone {
+                        self.btn(format!("browser-open-{i}"), self.t(if starting { "browserStarting" } else { "browserOpen" }), false)
+                            .tooltip(tip(if starting && item.engine == Engine::Helium {
+                                self.t("browserHeliumHint")
+                            } else if gone {
                                 self.t("browserNodeGone")
                             } else {
                                 self.tr("browserOpenHint", &[&item.node])
                             }))
-                            .when(gone, |d| d.opacity(0.4).tab_stop(false))
-                            .when(!gone, |d| {
+                            .when(gone || starting, |d| d.opacity(0.4).tab_stop(false))
+                            .when(!gone && !starting, |d| {
                                 d.on_click(cx.listener(move |s, _, _, cx| {
                                     s.open_browser_profile(profile.clone(), cx)
                                 }))
@@ -967,10 +1031,10 @@ impl Shell {
         match field {
             "node" => profile.node = value.into(),
             "engine" => {
-                profile.engine = if value == "firefox" {
-                    Engine::Firefox
-                } else {
-                    Engine::Chromium
+                profile.engine = match value {
+                    "firefox" => Engine::Firefox,
+                    "helium" => Engine::Helium,
+                    _ => Engine::Chromium,
                 }
             }
             "language" if mode(&profile.lang) != value => {
@@ -1219,7 +1283,7 @@ impl Shell {
             .chain(nodes)
             .collect();
         let node = self.browser_select("node", &profile.node, nodes, node_label, true, cx);
-        let engine_choices = vec![
+        let mut engine_choices = vec![
             ("chromium".into(), "Chromium".into()),
             (
                 "firefox".into(),
@@ -1230,6 +1294,9 @@ impl Shell {
                 },
             ),
         ];
+        if cfg!(all(windows, target_arch = "x86_64")) {
+            engine_choices.push(("helium".into(), "Helium".into()));
+        }
         let engine_select = self.browser_select(
             "engine",
             engine(profile.engine),
@@ -1287,7 +1354,9 @@ impl Shell {
             .child(self.browser_field(
                 "browser",
                 "browserEngine",
-                self.t(if profile.compatibility {
+                self.t(if profile.engine == Engine::Helium {
+                    "browserHeliumHint"
+                } else if profile.compatibility {
                     "browserCompatibleEngineHint"
                 } else if profile.engine == Engine::Firefox {
                     "browserFirefoxHint"
@@ -1296,14 +1365,14 @@ impl Shell {
                 }),
                 engine_select,
             ))
-            .child(self.browser_toggle(
+            .when(profile.engine != Engine::Helium, |d| d.child(self.browser_toggle(
                 "browser-compatible",
                 profile.compatibility,
                 "browserCompatibility",
                 "browserCompatibilityHint",
                 |draft| draft.compatibility = !draft.compatibility,
                 cx,
-            ));
+            )));
         let code = self.browser_code(&profile.node);
         if profile.engine == Engine::Chromium && !profile.compatibility {
             let platform = ua_platform(&profile.ua);
