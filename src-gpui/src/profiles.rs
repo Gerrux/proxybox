@@ -31,6 +31,7 @@ pub(super) struct State {
     armed: Option<usize>,
     overlay: Option<Overlay>,
     import_note: Option<(String, bool)>,
+    import_editing: bool,
     preview: Option<String>,
     import_session: u64,
     editing: Option<(String, String)>,
@@ -51,6 +52,7 @@ impl State {
     pub(super) fn demo_layer(&self) -> &'static str {
         match self.overlay {
             Some(Overlay::Import) if self.preview.is_some() => "preview",
+            Some(Overlay::Import) if self.import_editing => "import-edit",
             Some(Overlay::Import) => "import",
             Some(Overlay::Qr(_)) => "qr",
             Some(_) => "dialog",
@@ -186,6 +188,7 @@ impl Shell {
         match self.profiles.overlay.take() {
             Some(Overlay::Import) => {
                 self.inputs.remove(PASTE);
+                self.profiles.import_editing = false;
                 self.profiles.preview = None;
                 self.profiles.import_note = None;
             }
@@ -217,6 +220,7 @@ impl Shell {
     fn profile_import_open(&mut self, value: String, win: &mut Window, cx: &mut Context<Self>) {
         self.profiles.import_session = self.profiles.import_session.wrapping_add(1);
         self.profiles.overlay = Some(Overlay::Import);
+        self.profiles.import_editing = false;
         self.profiles.import_note = None;
         self.profiles.preview = None;
         self.set_value(PASTE, value, cx);
@@ -2277,17 +2281,20 @@ fn profile_flag(name: &str) -> (Option<String>, String) {
     (code, label.to_string())
 }
 impl Shell {
-    fn profile_import(&mut self, apply: bool, cx: &mut Context<Self>) {
+    fn profile_import(&mut self, apply: bool, win: &mut Window, cx: &mut Context<Self>) {
         let link = self.value(PASTE, cx).trim().to_string();
         if self.demo && !demo::profile_audit() || self.busy != 0 || link.is_empty() {
             return;
         }
-        let preview = !apply
-            && link.lines().any(|line| {
-                let lower = line.trim().to_ascii_lowercase();
-                (lower.starts_with("https://") || lower.starts_with("http://"))
-                    && !core_config::is_proxy_url(line.trim())
-            });
+        if !apply && !self.profiles.import_editing && has_import_editor(&link) {
+            self.profiles.import_editing = true;
+            self.profiles.import_note = None;
+            self.profiles.preview = None;
+            self.focus_input(PASTE, win, cx);
+            cx.notify();
+            return;
+        }
+        let preview = !apply && !link.starts_with('{') && link.lines().any(is_subscription_line);
         if apply && self.profiles.preview.as_deref() != Some(&link) {
             return;
         }
@@ -2327,13 +2334,17 @@ impl Shell {
                     if preview {
                         this.profiles.preview = Some(link);
                     } else {
+                        this.profiles.import_editing = false;
                         this.set_value(PASTE, "", cx);
                     }
                 }
                 Some(Response::Error { message }) => {
                     this.profiles.import_note = Some((message, true))
                 }
-                Some(_) if !preview => this.set_value(PASTE, "", cx),
+                Some(_) if !preview => {
+                    this.profiles.import_editing = false;
+                    this.set_value(PASTE, "", cx);
+                }
                 _ => {}
             }
             cx.notify();
@@ -2419,6 +2430,9 @@ impl Shell {
 
     fn profile_sniff(&self, value: &str) -> Option<String> {
         let value = value.trim();
+        if value.starts_with('{') {
+            return Some(self.t("sniffJson"));
+        }
         let lines = value
             .lines()
             .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
@@ -2436,15 +2450,7 @@ impl Shell {
             "sniffProxy"
         } else if lower.starts_with("http://") || lower.starts_with("https://") {
             "sniffSub"
-        } else if value.starts_with('{') {
-            "sniffJson"
-        } else if value.split_once("://").is_some_and(|(scheme, _)| {
-            !scheme.is_empty()
-                && scheme.as_bytes()[0].is_ascii_alphabetic()
-                && scheme
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
-        }) {
+        } else if is_share_link(value) {
             "sniffLink"
         } else {
             return None;
@@ -2517,10 +2523,23 @@ impl Shell {
             Some(Overlay::Import) => {
                 let value = self.value(PASTE, cx);
                 let preview = self.profiles.preview.as_deref() == Some(value.trim());
+                let editing = self.profiles.import_editing;
                 let disabled = self.busy != 0 || value.trim().is_empty();
                 let input = self
-                    .multiline(PASTE, self.t("linkPlaceholder"), cx)
-                    .h(px(66.))
+                    .multiline(
+                        PASTE,
+                        self.t(if editing {
+                            "editNode"
+                        } else {
+                            "linkPlaceholder"
+                        }),
+                        cx,
+                    )
+                    .h(px(if editing {
+                        value.lines().count().clamp(5, 12) as f32 * 18. + 10.
+                    } else {
+                        66.
+                    }))
                     .flex_1()
                     .min_w_0()
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
@@ -2536,13 +2555,19 @@ impl Shell {
                             "profiles-import-submit",
                             self.t(if self.busy != 0 {
                                 "importing"
+                            } else if editing {
+                                "addProfile"
+                            } else if has_import_editor(value.trim()) {
+                                "edit"
                             } else {
                                 "importLink"
                             }),
                             true,
                         )
                         .when(disabled, |el| el.opacity(0.5))
-                        .on_click(cx.listener(|this, _, _, cx| this.profile_import(false, cx))),
+                        .on_click(
+                            cx.listener(|this, _, win, cx| this.profile_import(false, win, cx)),
+                        ),
                     )
                     .child(
                         self.btn("profiles-import-file", self.t("fromFile"), false)
@@ -2575,8 +2600,8 @@ impl Shell {
                                 result.child(
                                     self.btn("profiles-import-apply", self.t("previewApply"), true)
                                         .tab_index(0)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.profile_import(true, cx)
+                                        .on_click(cx.listener(|this, _, win, cx| {
+                                            this.profile_import(true, win, cx)
                                         })),
                                 )
                             }),
@@ -2836,7 +2861,7 @@ impl Shell {
         }
         if matches!(self.profiles.overlay, Some(Overlay::Import)) {
             if key == "enter" && focused.as_deref() == Some(PASTE) && !e.keystroke.modifiers.shift {
-                self.profile_import(false, cx);
+                self.profile_import(false, win, cx);
                 return true;
             }
             return false;
@@ -2899,6 +2924,34 @@ impl Shell {
         }
         false
     }
+}
+
+fn is_subscription_line(line: &str) -> bool {
+    let line = line.trim();
+    let lower = line.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://"))
+        && !core_config::is_proxy_url(line)
+}
+
+fn is_share_link(value: &str) -> bool {
+    value.split_once("://").is_some_and(|(scheme, _)| {
+        scheme
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+            && scheme
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+    })
+}
+
+fn has_import_editor(value: &str) -> bool {
+    value.starts_with('{')
+        || value.lines().map(str::trim).any(|line| {
+            !line.starts_with('#')
+                && !is_subscription_line(line)
+                && (is_share_link(line) || BARE_PROXY.is_match(line))
+        })
 }
 
 static BARE_PROXY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -3324,6 +3377,21 @@ mod tests {
         EDIT_NAME, HOST, NODE, PASTE, State, profile_editor_single_line, profile_moved,
         profile_with_name,
     };
+    #[test]
+    fn import_editor_opens_for_nodes_and_mixed_batches() {
+        assert!(super::has_import_editor(r#"{"type":"socks"}"#));
+        assert!(super::has_import_editor("vmess://YWJjZA=="));
+        assert!(super::has_import_editor(
+            "http://user:pass@proxy.invalid:80"
+        ));
+        assert!(super::has_import_editor("proxy.invalid:1080"));
+        assert!(super::has_import_editor(
+            "https://panel.invalid/list\nvless://u@proxy.invalid:443"
+        ));
+        assert!(!super::has_import_editor("https://panel.invalid/list"));
+        assert!(!super::has_import_editor("# vless://u@proxy.invalid:443"));
+    }
+
     #[test]
     fn renaming_preserves_connection_properties() {
         let url = "socks5://user@example.test:1234?key=a%20b#old";

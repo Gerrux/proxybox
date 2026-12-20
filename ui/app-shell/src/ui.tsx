@@ -414,9 +414,10 @@ export function AddField({
   fileLabel,
   className = "",
   initial,
+  renderInput,
 }: {
   placeholder: string;
-  label: string;
+  label: string | ((value: string) => string);
   onSubmit: (value: string) => Promise<Outcome>;
   /** Чем окажется набранное — подписью под полем. Одно поле принимает три
    *  разные вещи, и до отправки об этом не говорило ничего. */
@@ -433,6 +434,7 @@ export function AddField({
   /** Чем поле заполнено при открытии: Ctrl+V поверх списка открывает его уже
    *  со вставленным. */
   initial?: string;
+  renderInput?: (value: string, change: (value: string) => void) => ReactNode;
 }) {
   const [value, setValue] = useState(initial ?? "");
   // Итог шага — под поле; на «приняли» поле чистится. Общий для отправки и
@@ -449,6 +451,11 @@ export function AddField({
   // вдогонку первому.
   const [busy, setBusy] = useState(false);
   const sniffed = hint?.(value);
+  const submitLabel = typeof label === "function" ? label(value) : label;
+  const change = (next: string) => {
+    setSaid(null);
+    setValue(next);
+  };
   // Файл читается прямо здесь: конфиг сохраняют файлом, а подписку — блобом в
   // файле, и человек до сих пор открывал их «Блокнотом», чтобы скопировать
   // текст. `<input type="file">` — родной путь и в вебвью, и в браузере.
@@ -462,7 +469,7 @@ export function AddField({
   return (
     <div className={`flex min-w-0 flex-col gap-1 ${className}`}>
       <form
-        className="flex gap-2"
+        className={renderInput ? "flex flex-col gap-2" : "flex gap-2"}
         onSubmit={(e) => {
           e.preventDefault();
           const trimmed = value.trim();
@@ -473,11 +480,14 @@ export function AddField({
             .finally(() => setBusy(false));
         }}
       >
-        <textarea
+        {renderInput ? (
+          <fieldset disabled={busy} className="contents">{renderInput(value, change)}</fieldset>
+        ) : <textarea
           autoFocus
           value={value}
+          disabled={busy}
           rows={Math.min(6, value.split("\n").length)}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => change(e.target.value)}
           // Файл, брошенный на поле, — тот же импорт из файла, только без
           // диалога. В окне это работает, только пока оболочка не перехватывает
           // перетаскивание сама (`dragDropEnabled: false` в tauri.conf.json).
@@ -495,10 +505,10 @@ export function AddField({
           placeholder={placeholder}
           spellCheck={false}
           className={FIELD_MULTI}
-        />
-        <div className="flex shrink-0 flex-col gap-1">
+        />}
+        <div className={renderInput ? "self-end" : "flex shrink-0 flex-col gap-1"}>
           <Button type="submit" variant="primary" disabled={busy || !value.trim()}>
-            {busy ? busyLabel ?? label : label}
+            {busy ? busyLabel ?? submitLabel : submitLabel}
           </Button>
           {fileLabel && (
             // Диалог открывает сам `<input>`, поэтому кнопка — это `<label>`:
@@ -507,6 +517,7 @@ export function AddField({
               {fileLabel}
               <input
                 type="file"
+                disabled={busy}
                 className="hidden"
                 onChange={(e) => {
                   take(e.target.files?.[0]);
