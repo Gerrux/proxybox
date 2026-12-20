@@ -338,7 +338,9 @@ impl Shell {
                         let mut viewport = paint.borrow_mut();
                         let fit = (width / WIDTH).max(height / HEIGHT);
                         let target = Camera::target(place, width, height, fit, flyout);
-                        let (camera, flying) = viewport.move_to(&key, target, !cx.reduce_motion());
+                        // При открытии плашки свежий статус сразу ставит камеру на страну.
+                        let animate = !flyout && !cx.reduce_motion();
+                        let (camera, flying) = viewport.move_to(&key, target, animate);
                         let projection = Projection::new(bounds, camera, fit, flyout);
                         if !viewport
                             .world
