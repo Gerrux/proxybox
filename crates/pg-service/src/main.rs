@@ -2726,22 +2726,54 @@ fn newcomers(known: &[App], found: Vec<core_apps::Found>) -> Vec<App> {
 /// запереть выбранные приложения. По той же причине из-под замка вынесены
 /// подписка (`subscribe`), список соединений и прогон профилей.
 ///
-/// Список сверяется уже под замком и перечитывается там же, а не снимается до
-/// обхода: за это время могли добавить приложение руками, и `newcomers` обязан
-/// сравнивать с тем, что в списке сейчас, — иначе тот же путь войдёт вторым.
+/// Проверяем сохранённые пути без замка. Находки сверяем со свежим списком:
+/// пока шёл обход, могли добавить приложение вручную или обновить путь MSIX.
 fn discover(svc: &Mutex<Service>, env: &BTreeMap<String, String>) -> Response {
+    #[cfg(windows)]
+    let known = lock(svc).status.apps.clone();
     let found = core_apps::discover(env);
+    #[cfg(windows)]
+    let missing: BTreeSet<_> = known.iter()
+        .filter(|app| !found.iter().any(|f| same_path(&f.path, &app.path)))
+        .filter(|app| core_apps::missing_on_fixed_drive(Path::new(&app.path)))
+        .filter(|app| core_apps::rebind(&app.path).is_none())
+        .map(|app| app.path.as_str())
+        .collect();
+    #[cfg(not(windows))]
+    let missing: BTreeSet<&str> = BTreeSet::new();
     let mut s = lock(svc);
+
+    // Только пути, которые всё ещё есть в каталоге. Отдельно заданные правила
+    // CLI могут вообще не иметь строки в приложениях.
+    let removed: BTreeSet<_> = s.status.apps.iter()
+        .filter(|app| missing.contains(app.path.as_str()))
+        .map(|app| app.path.to_lowercase())
+        .collect();
+    let direct = s.settings.direct_apps.iter().any(|path| removed.contains(&path.to_lowercase()));
     let added = newcomers(&s.status.apps, found);
     s.log(match added.len() {
         0 => t("автообнаружение: ничего нового не найдено"),
         n => tf!("автообнаружение: добавлено приложений — {}", n),
     });
-    // Добавленное выключенным sing-box не видит: перезапуска не будет.
-    s.edit(|s| {
-        s.status.apps.extend(added);
-        s.save();
-    });
+    if !removed.is_empty() {
+        s.log(tf!("автообнаружение: удалено отсутствующих приложений — {}", removed.len()));
+    }
+    if !added.is_empty() || !removed.is_empty() {
+        s.edit(|s| {
+            s.status.apps.retain(|app| !removed.contains(&app.path.to_lowercase()));
+            s.status.apps.extend(added);
+            if direct {
+                s.settings.direct_apps.retain(|path| !removed.contains(&path.to_lowercase()));
+                s.apply_settings();
+            }
+            s.save();
+        });
+    }
+    if direct && s.status.scope == Scope::Split {
+        if let Err(message) = s.restart_routing() {
+            return Response::Error { message };
+        }
+    }
     Response::Apps(s.status.apps.clone())
 }
 
@@ -4855,6 +4887,42 @@ mod tests {
         assert_eq!(mixed[0].path, r"C:\other.exe");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn discovery_persists_the_cleanup_and_keeps_live_apps_and_other_rules() {
+        let _state = scratch("pg-discovery-cleanup");
+        let files = dir().join("Программы");
+        std::fs::create_dir_all(&files).unwrap();
+        let present = files.join("present.exe");
+        let deleted = files.join("deleted.exe");
+        std::fs::write(&present, b"").unwrap();
+        std::fs::write(&deleted, b"").unwrap();
+        let mut s = Service::load();
+        s.status.scope = Scope::Split;
+        // Имитируем уже применённый выключенный режим, чтобы тест не менял WFP.
+        s.applied = Some(Applied { fence: core_filter::Fence::Off, killswitch: false, apps: vec![] });
+        let keep = present.to_string_lossy().into_owned();
+        let stale = deleted.to_string_lossy().into_owned();
+        let unknown = r"\\unavailable\share\app.exe".to_string();
+        let standalone = files.join("cli-only.exe").to_string_lossy().into_owned();
+        for path in [&keep, &stale, &unknown] {
+            s.status.apps.push(App { path: path.clone(), name: path.clone(), enabled: true });
+        }
+        s.settings.direct_apps = vec![keep.clone(), stale.to_uppercase(), standalone.clone()];
+        s.apply_settings();
+        s.save();
+        std::fs::remove_file(&deleted).unwrap();
+        let svc = Mutex::new(s);
+
+        let reply = handle(&svc, Request::Discover { env: core_ipc::whoami() });
+        assert!(matches!(reply, Response::Apps(_)));
+        let restored = Service::load();
+        assert!(restored.status.apps.iter().any(|app| app.path == keep && app.enabled));
+        assert!(restored.status.apps.iter().any(|app| app.path == unknown));
+        assert!(!knows(&restored.status.apps, &stale));
+        assert_eq!(restored.settings.direct_apps, [keep, standalone]);
+    }
+
     /// Обновление пакета MSIX схлопывает пути: две записи разных версий одного
     /// пакета были законно разными файлами, а после переезда читаются одной
     /// строкой. Проверки на добавлении тут бессильны — путь меняется у уже
@@ -5408,6 +5476,7 @@ mod tests {
             Request::On { profile: "myvpn".into() },
             Request::SetScope { scope: Scope::Whitelist },
             Request::SetApp { path: r"C:\app.exe".into(), enabled: true },
+            Request::Discover { env: BTreeMap::new() },
             Request::RemoveProfile { name: "myvpn".into() },
             Request::RemoveProfiles { names: vec!["myvpn".into()] },
             Request::EditSubscription { url: "https://a/sub".into(), new_url: "https://b/sub".into(), name: String::new() },
@@ -5837,6 +5906,7 @@ fn changes_the_machine(req: &Request) -> bool {
         | Request::AddApp { .. }
         | Request::SetApp { .. }
         | Request::RemoveApp { .. }
+        | Request::Discover { .. }
         | Request::AddProfile { .. }
         | Request::EditProfile { .. }
         | Request::RemoveProfile { .. }
@@ -5858,7 +5928,6 @@ fn changes_the_machine(req: &Request) -> bool {
         // хуже от него не станет никому, кроме терпения.
         Request::Status
         | Request::ListApps
-        | Request::Discover { .. }
         | Request::Icon { .. }
         | Request::ProfileNode { .. }
         | Request::ExportLinks { .. }

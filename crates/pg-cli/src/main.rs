@@ -14,7 +14,7 @@ const USAGE_RU: &str = "proxybox <команда>
   on --profile <имя>     включить приватный режим
   off                    выключить приватный режим
   list-apps              приложения под управлением
-  discover               найти установленные приложения и добавить выключенными
+  discover               обновить список установленных приложений
   add-app --path <exe>   добавить приложение по пути к .exe
   enable --path <exe>    отметить приложение в белом списке; в охватах «весь
                          компьютер» и «раздельно» ни на что не влияет
@@ -57,7 +57,7 @@ const USAGE_EN: &str = "proxybox <command>
   on --profile <name>    turn private mode on
   off                    turn private mode off
   list-apps              apps under control
-  discover               find installed apps and add them disabled
+  discover               refresh the list of installed apps
   add-app --path <exe>   add an app by path to its .exe
   enable --path <exe>    tick the app in the whitelist; has no effect in the
                          'all' and 'split' scopes
@@ -100,7 +100,7 @@ const USAGE_FA: &str = "proxybox <فرمان>
   on --profile <نام>     روشن کردن حالت خصوصی
   off                    خاموش کردن حالت خصوصی
   list-apps              برنامه‌های زیر کنترل
-  discover               یافتن برنامه‌های نصب‌شده و افزودن آن‌ها به‌صورت خاموش
+  discover               تازه‌سازی فهرست برنامه‌های نصب‌شده
   add-app --path <exe>   افزودن برنامه با مسیر فایل .exe
   enable --path <exe>    انتخاب برنامه در فهرست سفید؛ در حالت‌های all و
                          split اثری ندارد
@@ -143,7 +143,7 @@ const USAGE_ZH: &str = "proxybox <命令>
   on --profile <名称>    开启隐私模式
   off                    关闭隐私模式
   list-apps              受管理的应用
-  discover               查找已安装的应用并以关闭状态加入
+  discover               刷新已安装的应用列表
   add-app --path <exe>   按 .exe 路径添加应用
   enable --path <exe>    在白名单中勾选应用；在 all 和 split 范围内
                          不起作用
@@ -186,7 +186,7 @@ const USAGE_TR: &str = "proxybox <komut>
   on --profile <ad>      gizli kipi aç
   off                    gizli kipi kapat
   list-apps              yönetim altındaki uygulamalar
-  discover               kurulu uygulamaları bul ve kapalı olarak ekle
+  discover               kurulu uygulamaların listesini yenile
   add-app --path <exe>   uygulamayı .exe yoluyla ekle
   enable --path <exe>    uygulamayı beyaz listede işaretle; 'all' ve 'split'
                          kapsamlarında etkisi yoktur
@@ -229,7 +229,7 @@ const USAGE_ID: &str = "proxybox <perintah>
   on --profile <nama>    nyalakan mode privat
   off                    matikan mode privat
   list-apps              aplikasi yang dikelola
-  discover               cari aplikasi terpasang dan tambahkan dalam keadaan mati
+  discover               segarkan daftar aplikasi terpasang
   add-app --path <exe>   tambahkan aplikasi lewat jalur .exe
   enable --path <exe>    centang aplikasi di daftar putih; tidak berpengaruh
                          pada cakupan 'all' dan 'split'

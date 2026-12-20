@@ -58,7 +58,7 @@ cargo run -p pg-service                       # служба (терминал 1
 cargo run -p pg-cli -- add-profile --link 'vless://…'
 cargo run -p pg-cli -- add-profile --link 'https://панель/sub'  # подписка целиком
 cargo run -p pg-cli -- profiles                # что заведено: имя, тип, куда ведёт
-cargo run -p pg-cli -- discover                # найти установленные приложения
+cargo run -p pg-cli -- discover                # обновить список приложений
 cargo run -p pg-cli -- enable --path 'C:\…\chrome.exe'
 cargo run -p pg-cli -- on --profile myvpn
 cargo run -p pg-cli -- status
