@@ -116,8 +116,29 @@ fn two_helium_profiles_keep_cookies_storage_and_routes_separate() {
     let root = scratch.path();
     let cache = root.join("browser-runtime");
     assert!(!cache.exists());
-    let exe = ensure_at(&cache).expect("verified package downloaded and extracted");
-    assert_eq!(exe, ensure_at(&cache).expect("installed package reused"));
+    let mut progress = Vec::new();
+    let exe = ensure_at(&cache, &mut |step| progress.push(step))
+        .expect("verified package downloaded and extracted");
+    assert_eq!(
+        progress[..2],
+        [Progress::Preparing, Progress::Downloading(0)]
+    );
+    assert!(progress.ends_with(&[Progress::Verifying, Progress::Extracting]));
+    let ticks: Vec<_> = progress
+        .iter()
+        .filter_map(|step| match step {
+            Progress::Downloading(bytes) => Some(*bytes),
+            _ => None,
+        })
+        .collect();
+    assert!(ticks.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert!(ticks.iter().all(|&bytes| bytes <= SIZE));
+    progress.clear();
+    assert_eq!(
+        exe,
+        ensure_at(&cache, &mut |step| progress.push(step)).expect("installed package reused")
+    );
+    assert_eq!(progress, [Progress::Preparing]);
     let data_a = browser_directory(root, "same/name").join("helium");
     let data_b = browser_directory(root, "same-name").join("helium");
     assert_ne!(data_a, data_b);

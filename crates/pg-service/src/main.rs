@@ -5340,7 +5340,14 @@ mod tests {
     fn a_trashed_name_is_not_reused() {
         let _state = scratch("pg-browser-trash-test");
         let mut s = Service::load();
-        let work = BrowserProfile { name: "работа".into(), node: "NL-01".into(), ..Default::default() };
+        let work = BrowserProfile {
+            name: "работа".into(),
+            node: "NL-01".into(),
+            icon_color: Some(0x8469ec),
+            custom_icon: Some("fixture-png".into()),
+            window_icon: core_ipc::BrowserWindowIcon::Terminal,
+            ..Default::default()
+        };
         s.set_browser(work.clone()).unwrap();
         s.trash_browser("работа");
         assert!(s.status.browser_profiles.is_empty());
@@ -5363,7 +5370,11 @@ mod tests {
         s.purge_browser("работа");
         assert!(s.status.browser_trash.is_empty());
         s.set_browser(work).expect("стёртое имя свободно");
-        assert_eq!(Service::load().status.browser_profiles.len(), 1, "корзина и профили переживают перезапуск");
+        let reloaded = Service::load().status.browser_profiles;
+        assert_eq!(reloaded.len(), 1, "корзина и профили переживают перезапуск");
+        assert_eq!(reloaded[0].icon_color, Some(0x8469ec));
+        assert_eq!(reloaded[0].custom_icon.as_deref(), Some("fixture-png"));
+        assert_eq!(reloaded[0].window_icon, core_ipc::BrowserWindowIcon::Terminal);
     }
 
     #[test]

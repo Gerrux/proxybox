@@ -64,7 +64,9 @@ export type BrowserProfile = {
   /** Зерно аватарки. Пусто — рисуется по имени; перекатывают её нажатием на
    *  саму картинку в форме правки. */
   icon: string;
-  window_icon?: "lucide" | "compass" | "pencil" | "rocket" | "sparkles";
+  icon_color?: number;
+  custom_icon?: string;
+  window_icon?: "lucide" | "compass" | "pencil" | "rocket" | "sparkles" | "window" | "crosshair" | "chart" | "terminal";
   /** Метки для отбора списка. */
   tags: string[];
   /** Одноразовый: входы и куки стираются, когда окно закрыли. */

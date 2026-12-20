@@ -7,30 +7,46 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[cfg(test)]
 mod tests;
 
-const VERSION: &str = "0.23.4.1";
+pub(super) const VERSION: &str = "0.23.4.1";
 const PACKAGE: &str = "helium_0.23.4.1_x64-windows";
-const SIZE: u64 = 203_330_761;
+pub(super) const SIZE: u64 = 203_330_761;
 const SHA256: &str = "62efd7189eb74c92493050660934dfdd51e1bd83a2343a3f3d38e5eebaacbb25";
 
-pub(super) fn ensure() -> io::Result<PathBuf> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Progress {
+    Preparing,
+    Downloading(u64),
+    Verifying,
+    Extracting,
+}
+
+fn engine_root() -> io::Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|path| Path::new(path).is_absolute())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA"))?;
-    ensure_at(
-        &PathBuf::from(local)
-            .join("proxybox")
-            .join("engines")
-            .join("helium"),
-    )
+    Ok(PathBuf::from(local)
+        .join("proxybox")
+        .join("engines")
+        .join("helium"))
 }
 
-fn ensure_at(root: &Path) -> io::Result<PathBuf> {
+pub(super) fn installed() -> Option<PathBuf> {
+    let path = engine_root().ok()?.join(VERSION);
+    complete(&path).then(|| path.join("chrome.exe"))
+}
+
+pub(super) fn ensure(mut report: impl FnMut(Progress)) -> io::Result<PathBuf> {
+    ensure_at(&engine_root()?, &mut report)
+}
+
+fn ensure_at(root: &Path, report: &mut impl FnMut(Progress)) -> io::Result<PathBuf> {
+    report(Progress::Preparing);
     fs::create_dir_all(root)?;
     // Один загрузчик на каталог, включая два окна ProxyBox и одновременный
     // запуск разных профилей. ОС снимает блокировку даже при падении процесса.
@@ -48,7 +64,8 @@ fn ensure_at(root: &Path) -> io::Result<PathBuf> {
 
     let staging = tempfile::tempdir_in(root)?;
     let archive = staging.path().join("helium.zip");
-    download(&archive)?;
+    download(&archive, report)?;
+    report(Progress::Extracting);
     extract(&archive, staging.path())?;
     let extracted = staging.path().join(PACKAGE);
     if !complete(&extracted) {
@@ -72,7 +89,8 @@ fn complete(dir: &Path) -> bool {
         .all(|name| dir.join(name).is_file())
 }
 
-fn download(path: &Path) -> io::Result<()> {
+fn download(path: &Path, report: &mut impl FnMut(Progress)) -> io::Result<()> {
+    report(Progress::Downloading(0));
     let config = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(15)))
@@ -88,6 +106,7 @@ fn download(path: &Path) -> io::Result<()> {
     let mut hash = Sha256::new();
     let mut count = 0;
     let mut buffer = [0; 64 * 1024];
+    let mut last_update = Instant::now();
     loop {
         let read = reader.read(&mut buffer)?;
         if read == 0 {
@@ -96,7 +115,12 @@ fn download(path: &Path) -> io::Result<()> {
         count += read as u64;
         hash.update(&buffer[..read]);
         file.write_all(&buffer[..read])?;
+        if last_update.elapsed() >= Duration::from_millis(150) {
+            report(Progress::Downloading(count.min(SIZE)));
+            last_update = Instant::now();
+        }
     }
+    report(Progress::Verifying);
     if count != SIZE || format!("{:x}", hash.finalize()) != SHA256 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

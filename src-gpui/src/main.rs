@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 mod apps;
+mod browser_icon;
 mod browsers;
 mod conns;
 mod demo;
@@ -184,7 +185,7 @@ impl Shell {
             profiles: Default::default(),
             apps: Default::default(),
             conns: Default::default(),
-            browsers: Default::default(),
+            browsers: browsers::State::new(demo),
             settings: Default::default(),
             journal: Default::default(),
             selection: None,

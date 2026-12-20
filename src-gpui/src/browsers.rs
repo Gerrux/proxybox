@@ -67,15 +67,28 @@ fn zone(code: &str) -> &'static str {
     }
 }
 
+use crate::browser_icon;
 use core_ipc::{BrowserWindowIcon, Engine};
 
-const WINDOW_ICONS: &[(BrowserWindowIcon, &str)] = &[
-    (BrowserWindowIcon::Lucide, "Lucide"),
-    (BrowserWindowIcon::Compass, "🧭 Twemoji"),
-    (BrowserWindowIcon::Pencil, "✏️ Twemoji"),
-    (BrowserWindowIcon::Rocket, "🚀 Twemoji"),
-    (BrowserWindowIcon::Sparkles, "✨ Twemoji"),
+#[cfg(all(windows, target_arch = "x86_64"))]
+use crate::helium::{self, Progress};
+
+const MANAGED_HELIUM: bool = cfg!(all(windows, target_arch = "x86_64"));
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[derive(Default)]
+enum HeliumState {
+    #[default]
+    Missing,
+    Installing(Progress),
+    Installed,
+    Failed(String),
+}
+
+const ICON_COLORS: &[u32] = &[
+    0x4c8dff, 0x8469ec, 0xd76abc, 0xe76972, 0xe9854b, 0xe2b947, 0x4ab38b, 0x5cb7c8,
 ];
+
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -92,9 +105,41 @@ pub(super) struct State {
     visible_choices: Vec<String>,
     purging: BTreeSet<String>,
     starting: BTreeSet<String>,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    helium: HeliumState,
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    helium_queue: BTreeSet<String>,
+    advanced: bool,
+    importing_icon: bool,
+    icon_import_failed: bool,
+    form_scroll: ScrollHandle,
     menu: Option<(Point<Pixels>, BrowserProfile, bool)>,
     purge_armed: Option<String>,
     menu_armed: bool,
+}
+
+impl State {
+    pub(super) fn new(demo: bool) -> Self {
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        let _ = demo;
+        Self {
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            helium: if !demo && helium::installed().is_some() {
+                HeliumState::Installed
+            } else {
+                HeliumState::Missing
+            },
+            ..Default::default()
+        }
+    }
+}
+
+fn new_engine() -> Engine {
+    if MANAGED_HELIUM {
+        Engine::Helium
+    } else {
+        Engine::Chromium
+    }
 }
 
 fn seed(profile: &BrowserProfile) -> &str {
@@ -165,104 +210,86 @@ fn oklch(l: f64, c: f64, h: u32) -> u32 {
 }
 
 fn color(profile: &BrowserProfile) -> u32 {
-    oklch(0.7, 0.2, (hue(profile) + 40) % 360)
+    profile
+        .icon_color
+        .filter(|&rgb| rgb <= 0xffffff)
+        .unwrap_or_else(|| oklch(0.7, 0.2, (hue(profile) + 40) % 360))
 }
 
 fn avatar(profile: &BrowserProfile, size: f32) -> Div {
-    use std::{cell::RefCell, collections::VecDeque, io::Cursor, sync::Arc};
+    use std::{cell::RefCell, collections::VecDeque, sync::Arc};
     thread_local! {
-        static BITMAPS: RefCell<VecDeque<(String, Arc<Image>)>> = const { RefCell::new(VecDeque::new()) };
+        static BITMAPS: RefCell<VecDeque<(u32, BrowserWindowIcon, Option<String>, Arc<RenderImage>)>> = const { RefCell::new(VecDeque::new()) };
     }
-    let h = hue(profile);
-    let vivid = rgb(color(profile));
-    let light = rgb(oklch(0.88, 0.16, h));
-    let (mut state, _) = avatar_hash(profile);
-    let mut random = || {
-        state = state.wrapping_add(0x6d2b79f5);
-        let mut t = (state ^ (state >> 15)).wrapping_mul(1 | state);
-        t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
-        f64::from(t ^ (t >> 14)) / 4294967296.
-    };
-    let centers: [(f32, f32); 3] =
-        std::array::from_fn(|_| ((0.2 + random() * 0.6) as f32, (0.2 + random() * 0.6) as f32));
-    let font = ["Georgia", "Bahnschrift", "Geist Mono"][(random() * 3.) as usize];
-    let weight = if random() < 0.5 {
-        FontWeight::NORMAL
-    } else {
-        FontWeight::BOLD
-    };
+    let color = color(profile);
+    let symbol = profile.window_icon;
+    let imported = profile
+        .custom_icon
+        .as_deref()
+        .filter(|value| value.len() <= browser_icon::MAX_STORED);
     let bitmap = BITMAPS.with_borrow_mut(|cache| {
-        let key = seed(profile);
-        if let Some(i) = cache.iter().position(|(name, _)| name == key) {
+        if let Some(i) = cache.iter().position(|(rgb, icon, saved, _)| {
+            (*rgb, *icon, saved.as_deref()) == (color, symbol, imported)
+        }) {
             let item = cache.remove(i).unwrap();
-            let result = item.1.clone();
+            let result = item.3.clone();
             cache.push_back(item);
             return Some(result);
         }
-        let midpoint = [
-            (light.r + vivid.r) * 0.5,
-            (light.g + vivid.g) * 0.5,
-            (light.b + vivid.b) * 0.5,
-        ];
-        let pigments = [
-            [light.r, light.g, light.b],
-            [vivid.r, vivid.g, vivid.b],
-            midpoint,
-        ];
-        let bitmap = image::RgbaImage::from_fn(64, 64, |x, y| {
-            let x = (x as f32 + 0.5) / 64.;
-            let y = (y as f32 + 0.5) / 64.;
-            let mut rgb = [0f32; 3];
-            for ((cx, cy), color) in centers.iter().zip(pigments) {
-                let fraction = (1. - (x - cx).hypot(y - cy) / 0.67).max(0.);
-                for (value, tone) in rgb.iter_mut().zip(color) {
-                    *value = 1. - (1. - *value) * (1. - tone * fraction);
-                }
-            }
-            let channels = rgb.map(|c| (c * 255.).round() as u8);
-            let alpha = ((0.5 - (x - 0.5).hypot(y - 0.5)) * 64. + 0.5).clamp(0., 1.);
-            image::Rgba([
-                channels[0],
-                channels[1],
-                channels[2],
-                (alpha * 255.).round() as u8,
-            ])
-        });
-        let mut buf = Cursor::new(Vec::new());
-        bitmap.write_to(&mut buf, image::ImageFormat::Png).ok()?;
-        let source = Arc::new(Image::from_bytes(ImageFormat::Png, buf.into_inner()));
+        let [_, r, g, b] = color.to_be_bytes();
+        let mut pixels = imported
+            .and_then(browser_icon::stored)
+            .map(image::RgbaImage::into_raw)
+            .unwrap_or_else(|| {
+                core_apps::browser_icon_rgba((r, g, b), desktop_commands::browser_glyph(symbol), 64)
+            });
+        // GPUI принимает BGRA напрямую. При смене иконки не нужно заново кодировать PNG.
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        let frame = image::RgbaImage::from_raw(64, 64, pixels).map(image::Frame::new)?;
+        let source = Arc::new(RenderImage::new([frame]));
         if cache.len() >= 128 {
             cache.pop_front();
         }
-        cache.push_back((key.to_owned(), source.clone()));
+        cache.push_back((color, symbol, imported.map(str::to_owned), source.clone()));
         Some(source)
     });
-    row()
-        .relative()
-        .justify_center()
+    div()
         .size(px(size))
         .flex_none()
-        .rounded_full()
-        .overflow_hidden()
-        .when(bitmap.is_none(), |d| d.bg(vivid))
-        .when_some(bitmap, |d, bitmap| {
-            d.child(img(bitmap).absolute().inset_0().size_full())
-        })
-        .text_color(rgb(oklch(0.22, 0.08, h)).opacity(0.7))
-        .font_family(font)
-        .font_weight(weight)
-        .text_size(px((size * 0.46).round()))
-        .child(
-            profile
-                .name
-                .trim()
-                .chars()
-                .next()
-                .into_iter()
-                .flat_map(char::to_uppercase)
-                .collect::<String>(),
-        )
+        .when_some(bitmap, |d, bitmap| d.child(img(bitmap).size_full()))
 }
+
+fn engine_name(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Chromium => "Chromium",
+        Engine::Firefox => "Firefox",
+        Engine::Helium => "Helium",
+    }
+}
+
+fn engine_icon(engine: Engine, size: f32) -> Div {
+    use std::sync::{Arc, LazyLock};
+    static ICONS: LazyLock<[Arc<Image>; 3]> = LazyLock::new(|| {
+        [
+            include_bytes!("../assets/browser-engines/helium.png").as_slice(),
+            include_bytes!("../assets/browser-engines/chromium.png").as_slice(),
+            include_bytes!("../assets/browser-engines/firefox.png").as_slice(),
+        ]
+        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())))
+    });
+    let index = match engine {
+        Engine::Helium => 0,
+        Engine::Chromium => 1,
+        Engine::Firefox => 2,
+    };
+    div()
+        .size(px(size))
+        .flex_none()
+        .child(img(ICONS[index].clone()).size_full())
+}
+
 fn engine(e: Engine) -> &'static str {
     match e {
         Engine::Chromium => "chromium",
@@ -328,7 +355,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let name = profile.name.clone();
-        let had_route = self.status.as_ref().is_some_and(|s| s.browsers.contains(&name));
+        let had_route = self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.browsers.contains(&name));
         self.act_then(
             Request::Browse {
                 profile: name.clone(),
@@ -356,6 +386,10 @@ impl Shell {
                         profile.lang,
                         color,
                         profile.window_icon,
+                        profile
+                            .custom_icon
+                            .as_deref()
+                            .and_then(browser_icon::windows_icon),
                         profile.ephemeral,
                         engine(profile.engine).into(),
                         profile.timezone,
@@ -363,7 +397,9 @@ impl Shell {
                         helium,
                     );
                     if result.is_err() && profile.engine == Engine::Helium && !had_route {
-                        let _ = core_ipc::call(&Request::BrowseStop { profile: profile.name });
+                        let _ = core_ipc::call(&Request::BrowseStop {
+                            profile: profile.name,
+                        });
                     }
                     result
                 });
@@ -425,6 +461,10 @@ impl Shell {
     ) {
         self.browsers.editing_generation = self.browsers.editing_generation.wrapping_add(1);
         self.browsers.editing = editing;
+        self.browsers.advanced = false;
+        self.browsers.importing_icon = false;
+        self.browsers.icon_import_failed = false;
+        self.browsers.form_scroll = ScrollHandle::new();
         self.browsers.saving = false;
         self.browsers.menu = None;
         self.browsers.chooser = None;
@@ -500,6 +540,7 @@ impl Shell {
             || taken
             || trashed
             || self.browsers.saving
+            || self.browsers.importing_icon
         {
             return;
         }
@@ -522,43 +563,92 @@ impl Shell {
     }
 
     fn open_browser_profile(&mut self, profile: BrowserProfile, cx: &mut Context<Self>) {
-        if profile.engine == Engine::Helium && !cfg!(all(windows, target_arch = "x86_64")) {
+        if profile.engine == Engine::Helium && !MANAGED_HELIUM {
             self.error = Some(self.t("browserHeliumUnavailable"));
             cx.notify();
             return;
         }
-        let name = profile.name.clone();
-        if !self.browsers.starting.insert(name.clone()) {
+        if !self.browsers.starting.insert(profile.name.clone()) {
             return;
         }
         self.error = None;
         cx.notify();
         #[cfg(all(windows, target_arch = "x86_64"))]
-        if profile.engine == Engine::Helium && !self.demo {
-            // Поднимаем маршрут после установки, чтобы минутная загрузка архива
-            // не создавала ложное состояние «открыт» и не держала прокси.
-            let task = cx.background_executor().spawn(async { crate::helium::ensure() });
-            cx.spawn(async move |entity, cx| {
-                let result = task.await;
-                let _ = entity.update(cx, |s, cx| {
-                    let current = s.status.as_ref()
-                        .and_then(|status| status.browser_profiles.iter().find(|p| p.name == name))
-                        .filter(|profile| profile.engine == Engine::Helium)
-                        .cloned();
-                    if let (Ok(path), Some(profile)) = (&result, current) {
-                        s.launch_browser_profile(profile, Some(path.clone()), cx);
-                        return;
-                    }
-                    s.browsers.starting.remove(&name);
-                    if let Err(error) = result {
-                        s.error = Some(s.tr("browserHeliumError", &[&error.to_string()]));
-                    }
-                    cx.notify();
-                });
-            }).detach();
+        if profile.engine == Engine::Helium {
+            if let Some(path) = (!self.demo).then(helium::installed).flatten() {
+                self.browsers.helium = HeliumState::Installed;
+                self.launch_browser_profile(profile, Some(path), cx);
+            } else if self.demo && matches!(self.browsers.helium, HeliumState::Installed) {
+                self.launch_browser_profile(profile, None, cx);
+            } else {
+                self.browsers.helium_queue.insert(profile.name);
+                self.prepare_helium(cx);
+            }
             return;
         }
         self.launch_browser_profile(profile, None, cx);
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn prepare_helium(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.browsers.helium, HeliumState::Installing(_)) {
+            return;
+        }
+        self.browsers.helium = HeliumState::Installing(Progress::Preparing);
+        cx.notify();
+        let (tx, rx) = async_channel::unbounded();
+        let demo = self.demo;
+        let executor = cx.background_executor().clone();
+        let task = executor.clone().spawn(async move {
+            if demo {
+                for progress in (0..=10)
+                    .map(|n| Progress::Downloading(helium::SIZE * n / 10))
+                    .chain([Progress::Verifying, Progress::Extracting])
+                {
+                    let _ = tx.send(progress).await;
+                    executor.timer(std::time::Duration::from_millis(220)).await;
+                }
+                return Ok(std::path::PathBuf::new());
+            }
+            helium::ensure(|step| {
+                let _ = tx.try_send(step);
+            })
+        });
+        cx.spawn(async move |entity, cx| {
+            while let Ok(step) = rx.recv().await {
+                let _ = entity.update(cx, |s, cx| {
+                    s.browsers.helium = HeliumState::Installing(step);
+                    cx.notify();
+                });
+            }
+            let result = task.await;
+            let _ = entity.update(cx, |s, cx| {
+                s.browsers.helium = match &result {
+                    Ok(_) => HeliumState::Installed,
+                    Err(error) => HeliumState::Failed(error.to_string()),
+                };
+                for name in std::mem::take(&mut s.browsers.helium_queue) {
+                    let current = s
+                        .status
+                        .as_ref()
+                        .and_then(|status| {
+                            status.browser_profiles.iter().find(|p| {
+                                p.name == name
+                                    && p.engine == Engine::Helium
+                                    && status.profiles.iter().any(|node| node.name == p.node)
+                            })
+                        })
+                        .cloned();
+                    if let (Ok(path), Some(profile)) = (&result, current) {
+                        s.launch_browser_profile(profile, Some(path.clone()), cx);
+                    } else {
+                        s.browsers.starting.remove(&name);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn launch_browser_profile(
@@ -585,6 +675,7 @@ impl Shell {
             .on_click(cx.listener(|s, _, win, cx| {
                 s.browser_editor(
                     BrowserProfile {
+                        engine: new_engine(),
                         lang: "auto".into(),
                         timezone: "auto".into(),
                         ..Default::default()
@@ -620,7 +711,7 @@ impl Shell {
             .as_ref()
             .filter(|tag| tags.contains(*tag))
             .cloned();
-        let mut tools = row().gap(px(6.)).min_w_0();
+        let mut tag_strip = None;
         if !tags.is_empty() {
             let mut filters = row().gap(px(2.)).p(px(2.)).flex_none();
             for (i, tag) in std::iter::once(None)
@@ -655,10 +746,10 @@ impl Shell {
                         })),
                 );
             }
-            tools = tools.child(
+            tag_strip = Some(
                 div()
                     .id("browser-tag-strip")
-                    .max_w(px(352.))
+                    .w_full()
                     .min_w_0()
                     .overflow_x_scroll()
                     .child(filters),
@@ -671,7 +762,9 @@ impl Shell {
             if active.as_ref().is_some_and(|tag| !item.tags.contains(tag))
                 || ![&item.name, &item.node]
                     .into_iter()
-                    .chain(item.tags.iter())
+                    .map(String::as_str)
+                    .chain(item.tags.iter().map(String::as_str))
+                    .chain([engine_name(item.engine)])
                     .any(|x| x.to_lowercase().contains(&q))
             {
                 continue;
@@ -679,6 +772,10 @@ impl Shell {
             matched += 1;
             let live = open.contains(&item.name);
             let starting = self.browsers.starting.contains(&item.name);
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            let downloading = self.browsers.helium_queue.contains(&item.name);
+            #[cfg(not(all(windows, target_arch = "x86_64")))]
+            let downloading = false;
             let gone = !nodes.iter().any(|n| n.name == item.node);
             let profile = item.clone();
             let right = item.clone();
@@ -696,21 +793,6 @@ impl Shell {
                         .child(tag.clone()),
                 );
             }
-            let ident = if item.engine == Engine::Helium {
-                "Helium".into()
-            } else if item.compatibility {
-                self.t("browserCompatibilityMark")
-            } else if item.engine == Engine::Firefox {
-                self.t("browserFirefox")
-            } else if item.ua.is_empty() {
-                self.t("browserUaReal")
-            } else {
-                item.ua
-                    .split_once("Chrome/")
-                    .map_or(item.ua.clone(), |(_, ua)| {
-                        format!("Chrome/{}", ua.split(" Safari").next().unwrap_or(ua))
-                    })
-            };
             let code = self.browser_code(&item.node);
             let (flag, node) = flyout::profile_label(&item.node, Some(&code));
             let (own_flag, node) = flyout::profile_label(&node, None);
@@ -760,6 +842,15 @@ impl Shell {
                                             .tooltip(tip(item.name.clone()))
                                             .child(item.name.clone()),
                                     )
+                                    .when(item.ephemeral, |d| {
+                                        d.child(
+                                            div()
+                                                .flex_none()
+                                                .text_size(px(12.))
+                                                .text_color(p.muted)
+                                                .child(self.t("browserOnceMark")),
+                                        )
+                                    })
                                     .child(tags),
                             )
                             .child(
@@ -776,9 +867,14 @@ impl Shell {
                                                 .child(self.t("browserOpenState")),
                                         )
                                     })
-                                    .when(item.ephemeral, |d| {
-                                        d.child(div().flex_none().child(self.t("browserOnceMark")))
-                                    })
+                                    .child(
+                                        row()
+                                            .gap(px(4.))
+                                            .flex_none()
+                                            .child(engine_icon(item.engine, 13.))
+                                            .child(engine_name(item.engine)),
+                                    )
+                                    .child(div().flex_none().text_color(p.faint).child("·"))
                                     .child(
                                         div()
                                             .id(("browser-node", i))
@@ -801,25 +897,32 @@ impl Shell {
                                                     })
                                                     .child(div().truncate().child(node)),
                                             ),
-                                    )
-                                    .child(div().truncate().child(ident)),
+                                    ),
                             ),
                     )
                     .child(
-                        self.btn(format!("browser-open-{i}"), self.t(if starting { "browserStarting" } else { "browserOpen" }), false)
-                            .tooltip(tip(if starting && item.engine == Engine::Helium {
-                                self.t("browserHeliumHint")
-                            } else if gone {
-                                self.t("browserNodeGone")
+                        self.btn(
+                            format!("browser-open-{i}"),
+                            self.t(if downloading {
+                                "browserHeliumQueued"
+                            } else if starting {
+                                "browserStarting"
                             } else {
-                                self.tr("browserOpenHint", &[&item.node])
-                            }))
-                            .when(gone || starting, |d| d.opacity(0.4).tab_stop(false))
-                            .when(!gone && !starting, |d| {
-                                d.on_click(cx.listener(move |s, _, _, cx| {
-                                    s.open_browser_profile(profile.clone(), cx)
-                                }))
+                                "browserOpen"
                             }),
+                            false,
+                        )
+                        .tooltip(tip(if gone {
+                            self.t("browserNodeGone")
+                        } else {
+                            self.tr("browserOpenHint", &[&item.node])
+                        }))
+                        .when(gone || starting, |d| d.opacity(0.4).tab_stop(false))
+                        .when(!gone && !starting, |d| {
+                            d.on_click(cx.listener(move |s, _, _, cx| {
+                                s.open_browser_profile(profile.clone(), cx)
+                            }))
+                        }),
                     )
                     .child(
                         row()
@@ -982,10 +1085,10 @@ impl Shell {
             }
             body = body.child(section);
         }
-        if !nodes.is_empty() {
-            tools = tools.child(self.browser_new_button("browser-new", cx));
-        }
-        let search = (items.len() > 5).then(|| {
+        let tools = row().when(!nodes.is_empty(), |d| {
+            d.child(self.browser_new_button("browser-new", cx))
+        });
+        let search = (!items.is_empty()).then(|| {
             row()
                 .h(px(41.))
                 .flex_none()
@@ -1012,6 +1115,12 @@ impl Shell {
                 tools,
             ))
             .when_some(search, |d, search| d.child(search))
+            .when_some(tag_strip, |d, strip| {
+                d.child(div().px(px(12.)).child(strip))
+            })
+            .when(MANAGED_HELIUM, |d| {
+                d.child(div().px(px(12.)).pt(px(10.)).child(self.helium_status(cx)))
+            })
             .child(
                 div()
                     .id("browser-scroll")
@@ -1039,18 +1148,6 @@ impl Shell {
         let profile = self.browsers.draft.as_mut().unwrap();
         match field {
             "node" => profile.node = value.into(),
-            "window-icon" => {
-                if let Some((icon, _)) = WINDOW_ICONS.iter().find(|(icon, _)| icon.as_str() == value) {
-                    profile.window_icon = *icon;
-                }
-            }
-            "engine" => {
-                profile.engine = match value {
-                    "firefox" => Engine::Firefox,
-                    "helium" => Engine::Helium,
-                    _ => Engine::Chromium,
-                }
-            }
             "language" if mode(&profile.lang) != value => {
                 profile.lang = if value == "custom" {
                     language(&code)
@@ -1230,6 +1327,419 @@ impl Shell {
             })
     }
 
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    fn helium_status(&self, _: &mut Context<Self>) -> Div {
+        div()
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn helium_status(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let mut fraction = None;
+        let mut detail = None;
+        let (label, tone, action) = match &self.browsers.helium {
+            HeliumState::Missing => (
+                self.tr(
+                    "browserHeliumMissing",
+                    &[&(helium::SIZE as f64 / 1048576.).round()],
+                ),
+                p.muted,
+                Some("browserHeliumDownload"),
+            ),
+            HeliumState::Installing(step) => {
+                let label =
+                    match step {
+                        Progress::Preparing => self.t("browserHeliumPreparing"),
+                        Progress::Downloading(bytes) => {
+                            let part = *bytes as f64 / helium::SIZE as f64;
+                            fraction = Some(part as f32);
+                            self.tr(
+                                "browserHeliumProgress",
+                                &[
+                                    &((part * 100.).round() as u64)
+                                        .min(if *bytes == helium::SIZE { 100 } else { 99 }),
+                                    &format!("{:.1}", *bytes as f64 / 1048576.),
+                                    &((helium::SIZE as f64 / 1048576.).round() as u64),
+                                ],
+                            )
+                        }
+                        Progress::Verifying => self.t("browserHeliumVerifying"),
+                        Progress::Extracting => self.t("browserHeliumExtracting"),
+                    };
+                (label, p.accent, None)
+            }
+            HeliumState::Installed => (self.t("browserHeliumReady"), p.open, None),
+            HeliumState::Failed(error) => {
+                detail = Some(error.clone());
+                (
+                    self.t("browserHeliumFailed"),
+                    p.fault,
+                    Some("browserHeliumRetry"),
+                )
+            }
+        };
+        col()
+            .flex_none()
+            .gap(px(7.))
+            .p(px(9.))
+            .rounded(px(6.))
+            .bg(p.well)
+            .border_1()
+            .border_color(p.edge)
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(engine_icon(Engine::Helium, 26.))
+                    .child(
+                        col()
+                            .min_w_0()
+                            .flex_1()
+                            .gap(px(2.))
+                            .child(
+                                row()
+                                    .gap(px(6.))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Helium"))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(p.muted)
+                                            .child(helium::VERSION),
+                                    ),
+                            )
+                            .child(div().text_size(px(12.)).text_color(tone).child(label)),
+                    )
+                    .when_some(action, |d, key| {
+                        d.child(
+                            self.btn("browser-helium-install", self.t(key), false)
+                                .flex_none()
+                                .on_click(cx.listener(|s, _, _, cx| s.prepare_helium(cx))),
+                        )
+                    }),
+            )
+            .when_some(fraction, |d, fraction| {
+                d.child(
+                    div()
+                        .h(px(4.))
+                        .bg(p.control)
+                        .rounded_full()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction))
+                                .bg(p.accent)
+                                .rounded_full(),
+                        ),
+                )
+            })
+            .when_some(detail, |d, detail| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .id("browser-helium-error")
+                        .truncate()
+                        .tooltip(tip(detail.clone()))
+                        .child(detail),
+                )
+            })
+    }
+
+    fn browser_section(&self, label: &str) -> Div {
+        col().gap(px(9.)).child(
+            div()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(self.t(label)),
+        )
+    }
+
+    fn browser_engines(&self, profile: &BrowserProfile, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let wide = self.width >= 650.;
+        let mut options = row().items_stretch().gap(px(6.));
+        let mut selected_copy = None;
+        for (choice, summary, tradeoff) in [
+            (
+                Engine::Helium,
+                "browserHeliumBenefit",
+                "browserHeliumTradeoff",
+            ),
+            (
+                Engine::Chromium,
+                "browserChromiumBenefit",
+                "browserChromiumTradeoff",
+            ),
+            (
+                Engine::Firefox,
+                "browserFirefoxBenefit",
+                "browserFirefoxTradeoff",
+            ),
+        ] {
+            let selected = choice == profile.engine;
+            if choice == Engine::Helium && !MANAGED_HELIUM && !selected {
+                continue;
+            }
+            let available = choice != Engine::Helium || MANAGED_HELIUM;
+            let summary = self.t(summary);
+            let tradeoff = self.t(if available {
+                tradeoff
+            } else {
+                "browserHeliumUnavailable"
+            });
+            let copy = col()
+                .gap(px(3.))
+                .child(div().text_size(px(12.)).child(summary))
+                .child(div().text_size(px(12.)).text_color(p.muted).child(tradeoff));
+            let (inline_copy, below_copy) = if wide {
+                (Some(copy), None)
+            } else {
+                (None, Some(copy))
+            };
+            if selected {
+                selected_copy = below_copy;
+            }
+            let select = cx.listener(move |s, _, _, cx| {
+                if let Some(draft) = s.browsers.draft.as_mut() {
+                    draft.engine = choice;
+                }
+                s.browsers.chooser = None;
+                cx.notify();
+            });
+            let card = col()
+                .id(format!("browser-engine-option-{}", engine(choice)))
+                .min_w_0()
+                .flex_1()
+                .gap(px(5.))
+                .p(px(9.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if selected { p.accent } else { p.edge })
+                .bg(if selected {
+                    p.accent.opacity(0.09)
+                } else {
+                    p.tile
+                })
+                .when(available, |d| {
+                    d.tab_index(0)
+                        .cursor_pointer()
+                        .focus_visible(move |d| d.border_color(p.accent))
+                        .hover(move |d| d.border_color(p.accent))
+                        .on_click(select)
+                })
+                .child(
+                    if wide {
+                        row().gap(px(7.))
+                    } else {
+                        col().items_center().gap(px(4.))
+                    }
+                    .child(engine_icon(choice, 23.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(wide, |d| d.flex_1())
+                            .child(engine_name(choice)),
+                    )
+                    .when(wide, |d| {
+                        d.child(
+                            row()
+                                .size(px(15.))
+                                .justify_center()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if selected { p.accent } else { p.strong })
+                                .when(selected, |d| {
+                                    d.child(div().size(px(7.)).rounded_full().bg(p.accent))
+                                }),
+                        )
+                    }),
+                )
+                .when_some(inline_copy, |d, copy| d.child(copy));
+            options = options.child(card);
+        }
+        let data_switched = self.browsers.editing
+            && self.status.as_ref().is_some_and(|status| {
+                status
+                    .browser_profiles
+                    .iter()
+                    .any(|saved| saved.name == profile.name && saved.engine != profile.engine)
+            });
+        self.browser_section("browserEngine")
+            .child(options)
+            .when_some(selected_copy, |d, copy| {
+                d.child(div().px(px(3.)).child(copy))
+            })
+            .when(profile.engine == Engine::Helium && MANAGED_HELIUM, |d| {
+                d.child(self.helium_status(cx))
+            })
+            .when(data_switched, |d| {
+                d.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.wait)
+                        .child(self.t("browserEngineData")),
+                )
+            })
+    }
+
+    fn pick_browser_icon_file(&mut self, cx: &mut Context<Self>) {
+        let generation = self.browsers.editing_generation;
+        self.browsers.importing_icon = true;
+        self.browsers.icon_import_failed = false;
+        let pick = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(self.t("browserIconPick").into()),
+        });
+        cx.notify();
+        cx.spawn(async move |entity, cx| {
+            let result = match pick.await {
+                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
+                    Some(path) => cx
+                        .background_executor()
+                        .spawn(async move { browser_icon::import(&path) })
+                        .await
+                        .map(Some)
+                        .map_err(|_| ()),
+                    None => Ok(None),
+                },
+                Ok(Ok(None)) => Ok(None),
+                _ => Err(()),
+            };
+            let _ = entity.update(cx, |s, cx| {
+                if s.browsers.editing_generation != generation {
+                    return;
+                }
+                s.browsers.importing_icon = false;
+                if let Some(draft) = s.browsers.draft.as_mut() {
+                    match result {
+                        Ok(Some(png)) => {
+                            draft.custom_icon = Some(png);
+                        }
+                        Ok(None) => {}
+                        Err(()) => s.browsers.icon_import_failed = true,
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn browser_appearance(&self, profile: &BrowserProfile, cx: &mut Context<Self>) -> Div {
+        let p = self.p;
+        let busy = self.browsers.importing_icon;
+        let automatic =
+            profile.custom_icon.is_none() && profile.window_icon == BrowserWindowIcon::Lucide;
+
+        let auto = self
+            .btn("browser-icon-auto", self.t("browserIconAuto"), false)
+            .when(automatic, |d| d.border_color(p.accent).text_color(p.accent))
+            .when(busy, |d| d.opacity(0.5).tab_stop(false))
+            .when(!busy, |d| {
+                d.on_click(cx.listener(|s, _, _, cx| {
+                    if let Some(draft) = s.browsers.draft.as_mut() {
+                        draft.window_icon = BrowserWindowIcon::Lucide;
+                        draft.custom_icon = None;
+                    }
+                    s.browsers.icon_import_failed = false;
+                    cx.notify();
+                }))
+            });
+        let pick = self
+            .btn("browser-icon-picker", self.t("browserIconPick"), false)
+            .tooltip(tip("PNG, ICO"))
+            .when(busy, |d| d.opacity(0.5).tab_stop(false))
+            .when(!busy, |d| {
+                d.on_click(cx.listener(|s, _, _, cx| s.pick_browser_icon_file(cx)))
+            });
+        let picker = row()
+            .gap(px(6.))
+            .flex_wrap()
+            .child(avatar(profile, 38.))
+            .child(auto)
+            .child(pick);
+
+        let mut swatches = row().gap(px(5.)).flex_wrap();
+        for value in std::iter::once(None).chain(ICON_COLORS.iter().copied().map(Some)) {
+            let selected = profile.icon_color == value;
+            let tooltip = value.map_or_else(
+                || self.t("browserIconColorAuto"),
+                |rgb| format!("#{rgb:06X}"),
+            );
+            let mark = match value {
+                Some(rgb) => div().size(px(16.)).rounded_full().bg(gpui::rgb(rgb)),
+                None => icon("repeat", 13., p.muted),
+            };
+            swatches = swatches.child(
+                row()
+                    .id((
+                        "browser-icon-color",
+                        value.map_or(0, |rgb| rgb as usize + 1),
+                    ))
+                    .size(px(25.))
+                    .justify_center()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if selected { p.accent } else { p.edge })
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .tooltip(tip(tooltip))
+                    .focus_visible(move |d| d.border_color(p.accent))
+                    .hover(move |d| d.bg(p.hover))
+                    .child(mark)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(draft) = s.browsers.draft.as_mut() {
+                            draft.icon_color = value;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        let palette = col()
+            .min_w_0()
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(self.t("browserIconColor")),
+            )
+            .child(swatches);
+        let controls = if self.width >= 650. {
+            row().items_center()
+        } else {
+            col()
+        }
+        .gap(px(14.))
+        .child(picker)
+        .child(palette);
+
+        self.browser_section("browserWindowIcon")
+            .child(controls)
+            .when(self.browsers.icon_import_failed, |d| {
+                d.child(
+                    div()
+                        .text_color(p.fault)
+                        .text_size(px(12.))
+                        .child(self.t("browserIconImportError")),
+                )
+            })
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child(self.t(if cfg!(windows) {
+                        "browserIconReopen"
+                    } else {
+                        "browserIconListOnly"
+                    })),
+            )
+    }
+
     fn browser_form(&mut self, profile: BrowserProfile, cx: &mut Context<Self>) -> AnyElement {
         let p = self.p;
         let editing = self.browsers.editing;
@@ -1243,7 +1753,8 @@ impl Shell {
             && !profile.node.is_empty()
             && !taken
             && !trashed
-            && !self.browsers.saving;
+            && !self.browsers.saving
+            && !self.browsers.importing_icon;
         let name = if editing {
             div()
                 .h(px(36.))
@@ -1266,10 +1777,19 @@ impl Shell {
         } else if trashed {
             "browserNameInTrash"
         } else {
-            "browserNameHint"
+            ""
         };
         let name_field = self
-            .browser_field("tag", "browserName", self.t(name_hint), name)
+            .browser_field(
+                "tag",
+                "browserName",
+                if name_hint.is_empty() {
+                    String::new()
+                } else {
+                    self.t(name_hint)
+                },
+                name,
+            )
             .flex_1();
         let nodes = self
             .status
@@ -1297,41 +1817,6 @@ impl Shell {
             .chain(nodes)
             .collect();
         let node = self.browser_select("node", &profile.node, nodes, node_label, true, cx);
-        let mut engine_choices = vec![
-            ("chromium".into(), "Chromium".into()),
-            (
-                "firefox".into(),
-                if profile.compatibility {
-                    "Firefox".into()
-                } else {
-                    self.t("browserFirefox")
-                },
-            ),
-        ];
-        if cfg!(all(windows, target_arch = "x86_64")) {
-            engine_choices.push(("helium".into(), "Helium".into()));
-        }
-        let engine_select = self.browser_select(
-            "engine",
-            engine(profile.engine),
-            engine_choices,
-            String::new(),
-            true,
-            cx,
-        );
-        let window_icon_select = (profile.engine == Engine::Helium).then(|| {
-            self.browser_select(
-                "window-icon",
-                profile.window_icon.as_str(),
-                WINDOW_ICONS
-                    .iter()
-                    .map(|(icon, label)| (icon.as_str().into(), (*label).into()))
-                    .collect(),
-                String::new(),
-                true,
-                cx,
-            )
-        });
         let title_tools = self
             .btn("browser-close-editor", self.t("browserCancel"), false)
             .border_0()
@@ -1340,324 +1825,326 @@ impl Shell {
                 s.browsers.draft = None;
                 cx.notify();
             }));
-        let mut body = col()
-            .max_w(px(672.))
+        let node_field = self.browser_field("server", "browserNode", String::new(), node);
+        let identity = if self.width >= 650. {
+            row()
+                .items_start()
+                .gap(px(12.))
+                .child(name_field)
+                .child(node_field.flex_1())
+        } else {
+            col().gap(px(8.)).child(name_field).child(node_field)
+        };
+        let tags = self.input("browser-tags", self.t("browserTagsPlaceholder"), cx);
+        let mut essentials = col()
+            .max_w(px(810.))
             .w_full()
             .mx_auto()
-            .gap(px(12.))
-            .child(
-                row()
-                    .gap(px(12.))
-                    .child(
-                        avatar(&profile, 56.)
-                            .group("browser-roll-icon")
-                            .id("browser-roll-icon")
-                            .tab_index(0)
-                            .focus_visible(move |s| s.border_1().border_color(p.accent))
-                            .child(
-                                row()
-                                    .id("browser-roll-overlay")
-                                    .absolute()
-                                    .inset_0()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(gpui::black().opacity(0.3))
-                                    .invisible()
-                                    .group_hover("browser-roll-icon", |style| style.visible())
-                                    .child(icon("repeat", 20., gpui::white())),
-                            )
-                            .cursor_pointer()
-                            .tooltip(tip(self.t("browserIconHint")))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(draft) = s.browsers.draft.as_mut() {
-                                    draft.icon = roll();
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(name_field),
-            )
-            .child(self.browser_field("server", "browserNode", self.t("browserNodeHint"), node))
-            .child(self.browser_field(
-                "browser",
-                "browserEngine",
-                self.t(if profile.engine == Engine::Helium {
-                    "browserHeliumHint"
-                } else if profile.compatibility {
-                    "browserCompatibleEngineHint"
-                } else if profile.engine == Engine::Firefox {
-                    "browserFirefoxHint"
-                } else {
-                    "browserChromiumHint"
-                }),
-                engine_select,
-            ))
-            .when_some(window_icon_select, |d, select| {
-                d.child(self.browser_field("tag", "browserWindowIcon", String::new(), select))
-            })
-            .when(profile.engine != Engine::Helium, |d| d.child(self.browser_toggle(
+            .gap(px(15.))
+            .child(identity)
+            .child(self.browser_engines(&profile, cx))
+            .child(self.browser_appearance(&profile, cx))
+            .child(self.browser_field("tag", "browserTags", String::new(), tags));
+        let advanced = self.browsers.advanced;
+        essentials = essentials.child(
+            row()
+                .id("browser-advanced")
+                .h(px(35.))
+                .gap(px(7.))
+                .px(px(8.))
+                .tab_index(0)
+                .cursor_pointer()
+                .rounded(px(4.))
+                .border_1()
+                .border_color(p.edge)
+                .focus_visible(move |d| d.border_color(p.accent))
+                .hover(move |d| d.bg(p.hover))
+                .child(icon(
+                    if advanced { "expand" } else { "chevron" },
+                    14.,
+                    p.muted,
+                ))
+                .child(self.t("browserAdvanced"))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.browsers.advanced = !s.browsers.advanced;
+                    s.browsers.chooser = None;
+                    cx.notify();
+                })),
+        );
+        let mut body = col().gap(px(10.)).p(px(10.)).bg(p.tile).rounded(px(6.));
+        if advanced && profile.engine != Engine::Helium {
+            body = body.child(self.browser_toggle(
                 "browser-compatible",
                 profile.compatibility,
                 "browserCompatibility",
                 "browserCompatibilityHint",
                 |draft| draft.compatibility = !draft.compatibility,
                 cx,
-            )));
-        let code = self.browser_code(&profile.node);
-        if profile.engine == Engine::Chromium && !profile.compatibility {
-            let platform = ua_platform(&profile.ua);
-            let current = self.browser_major();
-            let version = ua_version(&profile.ua);
-            let mut platforms = vec![
-                (String::new(), self.t("browserPlatformReal")),
-                ("windows".into(), "Windows".into()),
-                ("macos".into(), "macOS".into()),
-                ("linux".into(), "Linux".into()),
-            ];
-            if platform == "custom" {
-                platforms.push(("custom".into(), self.t("browserPlatformCustom")));
-            }
-            let platform_select =
-                self.browser_select("platform", platform, platforms, String::new(), true, cx);
-            let mut majors: BTreeSet<_> = (0..8)
-                .map(|n| current.unwrap_or(131).saturating_sub(n))
-                .collect();
-            if let Some(v) = version {
-                majors.insert(v);
-            }
-            let versions = majors
-                .into_iter()
-                .rev()
-                .map(|v| (v.to_string(), format!("Chrome {v}")))
-                .collect();
-            let version_select = self.browser_select(
-                "version",
-                &version.map(|v| v.to_string()).unwrap_or_default(),
-                versions,
-                "—".into(),
-                !matches!(platform, "" | "custom"),
-                cx,
-            );
-            let ua = self
-                .input("browser-ua", self.t("browserUa"), cx)
-                .id("browser-ua-field")
-                .tooltip(tip(self.t("browserUaField")))
-                .font_family("Geist Mono");
-            let real = if cfg!(target_os = "macos") {
-                "macOS"
-            } else if cfg!(target_os = "linux") {
-                "Linux"
-            } else {
-                "Windows"
-            };
-            let real_id = if cfg!(target_os = "macos") {
-                "macos"
-            } else if cfg!(target_os = "linux") {
-                "linux"
-            } else {
-                "windows"
-            };
-            let random = self
-                .btn("browser-random-ua", self.t("browserRandom"), false)
-                .tooltip(tip(self.t("browserRandomHint")))
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    let nanos = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .subsec_nanos();
-                    let platform = if matches!(platform, "" | "custom") {
-                        real_id
-                    } else {
-                        platform
-                    };
-                    s.set_value(
-                        "browser-ua",
-                        make_ua(platform, current.unwrap_or(131).saturating_sub(nanos % 8)),
-                        cx,
-                    );
-                    cx.notify();
-                }));
-            let (random_inline, random_under) = if self.width < 540. {
-                (None, Some(random))
-            } else {
-                (Some(random), None)
-            };
-            body = body.child(
-                col()
-                    .p(px(10.))
-                    .gap(px(8.))
-                    .bg(p.control)
-                    .rounded(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.muted)
-                            .child(self.t("browserIdentity")),
-                    )
-                    .child(
-                        row()
-                            .items_end()
-                            .gap(px(8.))
-                            .child(
-                                self.browser_field(
-                                    "screen",
-                                    "browserPlatform",
-                                    String::new(),
-                                    platform_select,
-                                )
-                                .flex_1(),
-                            )
-                            .child(
-                                self.browser_field(
-                                    "chip",
-                                    "browserVersion",
-                                    String::new(),
-                                    version_select,
-                                )
-                                .flex_1(),
-                            )
-                            .when_some(random_inline, |d, b| d.child(b)),
-                    )
-                    .when_some(random_under, |d, b| d.child(row().justify_end().child(b)))
-                    .child(ua)
-                    .child(div().text_size(px(12.)).text_color(p.muted).child(
-                        if platform.is_empty() {
-                            current.map_or_else(
-                                || self.t("browserUaReal"),
-                                |v| self.tr("browserUaRealNow", &[&real, &v]),
-                            )
-                        } else {
-                            self.t("browserUaSet")
-                        },
-                    ))
-                    .when(
-                        !matches!(platform, "" | "custom") && platform != real_id,
-                        |d| {
-                            d.child(
-                                row()
-                                    .gap(px(6.))
-                                    .text_size(px(12.))
-                                    .text_color(p.wait)
-                                    .child(icon("warn", 14., p.wait))
-                                    .child(self.tr("browserMismatch", &[&real])),
-                            )
-                        },
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(p.muted)
-                            .child(self.t("browserUaHint")),
-                    ),
-            );
-        }
-        let lang_mode = self
-            .browsers
-            .draft
-            .as_ref()
-            .map(|d| mode(&d.lang).to_owned())
-            .unwrap_or_default();
-        let languages = vec![
-            ("auto".into(), self.t("browserLangAuto")),
-            (String::new(), self.t("browserLangSystem")),
-            ("custom".into(), self.t("browserLangCustom")),
-        ];
-        let lang_select =
-            self.browser_select("language", &lang_mode, languages, String::new(), true, cx);
-        let lang_control = col()
-            .gap(px(4.))
-            .child(lang_select)
-            .when(lang_mode == "custom", |d| {
-                d.child(
-                    self.input("browser-lang", String::new(), cx)
-                        .font_family("Geist Mono"),
-                )
-            });
-        body = body.child(self.browser_field(
-            "speech",
-            "browserLang",
-            self.t("browserLangHint"),
-            lang_control,
-        ));
-        if lang_mode == "auto" {
-            let country = self
-                .status
-                .as_ref()
-                .and_then(|s| s.probes.iter().find(|probe| probe.name == profile.node))
-                .and_then(|probe| probe.country.as_ref());
-            body = body.child(div().text_size(px(12.)).text_color(p.muted).child(
-                if let Some(country) = country {
-                    self.tr("browserLangAutoNow", &[country, &language(&code)])
-                } else {
-                    self.tr("browserLangAutoUnknown", &[&language(&code)])
-                },
             ));
         }
-        if profile.engine == Engine::Chromium && !profile.compatibility {
-            let zone_mode = self
+        if advanced {
+            let code = self.browser_code(&profile.node);
+            if profile.engine == Engine::Chromium && !profile.compatibility {
+                let platform = ua_platform(&profile.ua);
+                let current = self.browser_major();
+                let version = ua_version(&profile.ua);
+                let mut platforms = vec![
+                    (String::new(), self.t("browserPlatformReal")),
+                    ("windows".into(), "Windows".into()),
+                    ("macos".into(), "macOS".into()),
+                    ("linux".into(), "Linux".into()),
+                ];
+                if platform == "custom" {
+                    platforms.push(("custom".into(), self.t("browserPlatformCustom")));
+                }
+                let platform_select =
+                    self.browser_select("platform", platform, platforms, String::new(), true, cx);
+                let mut majors: BTreeSet<_> = (0..8)
+                    .map(|n| current.unwrap_or(131).saturating_sub(n))
+                    .collect();
+                if let Some(v) = version {
+                    majors.insert(v);
+                }
+                let versions = majors
+                    .into_iter()
+                    .rev()
+                    .map(|v| (v.to_string(), format!("Chrome {v}")))
+                    .collect();
+                let version_select = self.browser_select(
+                    "version",
+                    &version.map(|v| v.to_string()).unwrap_or_default(),
+                    versions,
+                    "—".into(),
+                    !matches!(platform, "" | "custom"),
+                    cx,
+                );
+                let ua = self
+                    .input("browser-ua", self.t("browserUa"), cx)
+                    .id("browser-ua-field")
+                    .tooltip(tip(self.t("browserUaField")))
+                    .font_family("Geist Mono");
+                let real = if cfg!(target_os = "macos") {
+                    "macOS"
+                } else if cfg!(target_os = "linux") {
+                    "Linux"
+                } else {
+                    "Windows"
+                };
+                let real_id = if cfg!(target_os = "macos") {
+                    "macos"
+                } else if cfg!(target_os = "linux") {
+                    "linux"
+                } else {
+                    "windows"
+                };
+                let random = self
+                    .btn("browser-random-ua", self.t("browserRandom"), false)
+                    .tooltip(tip(self.t("browserRandomHint")))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let nanos = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .subsec_nanos();
+                        let platform = if matches!(platform, "" | "custom") {
+                            real_id
+                        } else {
+                            platform
+                        };
+                        s.set_value(
+                            "browser-ua",
+                            make_ua(platform, current.unwrap_or(131).saturating_sub(nanos % 8)),
+                            cx,
+                        );
+                        cx.notify();
+                    }));
+                let (random_inline, random_under) = if self.width < 540. {
+                    (None, Some(random))
+                } else {
+                    (Some(random), None)
+                };
+                body = body.child(
+                    col()
+                        .p(px(10.))
+                        .gap(px(8.))
+                        .bg(p.control)
+                        .rounded(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.muted)
+                                .child(self.t("browserIdentity")),
+                        )
+                        .child(
+                            row()
+                                .items_end()
+                                .gap(px(8.))
+                                .child(
+                                    self.browser_field(
+                                        "screen",
+                                        "browserPlatform",
+                                        String::new(),
+                                        platform_select,
+                                    )
+                                    .flex_1(),
+                                )
+                                .child(
+                                    self.browser_field(
+                                        "chip",
+                                        "browserVersion",
+                                        String::new(),
+                                        version_select,
+                                    )
+                                    .flex_1(),
+                                )
+                                .when_some(random_inline, |d, b| d.child(b)),
+                        )
+                        .when_some(random_under, |d, b| d.child(row().justify_end().child(b)))
+                        .child(ua)
+                        .child(div().text_size(px(12.)).text_color(p.muted).child(
+                            if platform.is_empty() {
+                                current.map_or_else(
+                                    || self.t("browserUaReal"),
+                                    |v| self.tr("browserUaRealNow", &[&real, &v]),
+                                )
+                            } else {
+                                self.t("browserUaSet")
+                            },
+                        ))
+                        .when(
+                            !matches!(platform, "" | "custom") && platform != real_id,
+                            |d| {
+                                d.child(
+                                    row()
+                                        .gap(px(6.))
+                                        .text_size(px(12.))
+                                        .text_color(p.wait)
+                                        .child(icon("warn", 14., p.wait))
+                                        .child(self.tr("browserMismatch", &[&real])),
+                                )
+                            },
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .child(self.t("browserUaHint")),
+                        ),
+                );
+            }
+            let lang_mode = self
                 .browsers
                 .draft
                 .as_ref()
-                .map(|d| mode(&d.timezone).to_owned())
+                .map(|d| mode(&d.lang).to_owned())
                 .unwrap_or_default();
-            let zones = vec![
-                ("auto".into(), self.t("browserZoneAuto")),
-                (String::new(), self.t("browserZoneSystem")),
-                ("custom".into(), self.t("browserZoneCustom")),
+            let languages = vec![
+                ("auto".into(), self.t("browserLangAuto")),
+                (String::new(), self.t("browserLangSystem")),
+                ("custom".into(), self.t("browserLangCustom")),
             ];
-            let select = self.browser_select("zone", &zone_mode, zones, String::new(), true, cx);
-            let controls = col()
-                .gap(px(4.))
-                .child(select)
-                .when(zone_mode == "custom", |d| {
-                    d.child(
-                        self.input("browser-zone", "Europe/Amsterdam", cx)
-                            .font_family("Geist Mono"),
-                    )
-                });
+            let lang_select =
+                self.browser_select("language", &lang_mode, languages, String::new(), true, cx);
+            let lang_control =
+                col()
+                    .gap(px(4.))
+                    .child(lang_select)
+                    .when(lang_mode == "custom", |d| {
+                        d.child(
+                            self.input("browser-lang", String::new(), cx)
+                                .font_family("Geist Mono"),
+                        )
+                    });
             body = body.child(self.browser_field(
-                "clock",
-                "browserZone",
-                self.tr(
-                    "browserZoneHint",
-                    &[&if zone_mode == "auto" {
-                        zone(&code)
-                    } else {
-                        &profile.timezone
-                    }],
-                ),
-                controls,
+                "speech",
+                "browserLang",
+                self.t("browserLangHint"),
+                lang_control,
             ));
-        }
-        let tags = self.input("browser-tags", self.t("browserTagsPlaceholder"), cx);
-        body = body
-            .child(self.browser_field("tag", "browserTags", self.t("browserTagsHint"), tags))
-            .child(self.browser_toggle(
+            if lang_mode == "auto" {
+                let country = self
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.probes.iter().find(|probe| probe.name == profile.node))
+                    .and_then(|probe| probe.country.as_ref());
+                body = body.child(div().text_size(px(12.)).text_color(p.muted).child(
+                    if let Some(country) = country {
+                        self.tr("browserLangAutoNow", &[country, &language(&code)])
+                    } else {
+                        self.tr("browserLangAutoUnknown", &[&language(&code)])
+                    },
+                ));
+            }
+            if profile.engine == Engine::Chromium && !profile.compatibility {
+                let zone_mode = self
+                    .browsers
+                    .draft
+                    .as_ref()
+                    .map(|d| mode(&d.timezone).to_owned())
+                    .unwrap_or_default();
+                let zones = vec![
+                    ("auto".into(), self.t("browserZoneAuto")),
+                    (String::new(), self.t("browserZoneSystem")),
+                    ("custom".into(), self.t("browserZoneCustom")),
+                ];
+                let select =
+                    self.browser_select("zone", &zone_mode, zones, String::new(), true, cx);
+                let controls = col()
+                    .gap(px(4.))
+                    .child(select)
+                    .when(zone_mode == "custom", |d| {
+                        d.child(
+                            self.input("browser-zone", "Europe/Amsterdam", cx)
+                                .font_family("Geist Mono"),
+                        )
+                    });
+                body = body.child(self.browser_field(
+                    "clock",
+                    "browserZone",
+                    self.tr(
+                        "browserZoneHint",
+                        &[&if zone_mode == "auto" {
+                            zone(&code)
+                        } else {
+                            &profile.timezone
+                        }],
+                    ),
+                    controls,
+                ));
+            }
+            body = body.child(self.browser_toggle(
                 "browser-once",
                 profile.ephemeral,
                 "browserOnce",
                 "browserOnceHint",
                 |draft| draft.ephemeral = !draft.ephemeral,
                 cx,
-            ))
-            .child(
-                row().justify_end().child(
-                    self.btn(
-                        "browser-save",
-                        self.t(if editing {
-                            "browserSave"
-                        } else {
-                            "browserCreate"
-                        }),
-                        true,
-                    )
-                    .when(!ready, |d| d.opacity(0.4).tab_stop(false))
-                    .when(ready, |d| {
-                        d.on_click(cx.listener(|s, _, _, cx| s.save_browser(cx)))
-                    }),
-                ),
-            );
+            ));
+            essentials = essentials.child(body);
+        }
+        let save = self
+            .btn(
+                "browser-save",
+                self.t(if editing {
+                    "browserSave"
+                } else {
+                    "browserCreate"
+                }),
+                true,
+            )
+            .when(!ready, |d| d.opacity(0.4).tab_stop(false))
+            .when(ready, |d| {
+                d.on_click(cx.listener(|s, _, _, cx| s.save_browser(cx)))
+            });
+        let footer_label = if taken || trashed {
+            self.t(name_hint)
+        } else if profile.name.trim().is_empty() {
+            self.t("browserNameRequired")
+        } else if profile.node.is_empty() {
+            self.t("browserNodePick")
+        } else {
+            String::new()
+        };
         col()
             .absolute()
             .inset_0()
@@ -1676,11 +2163,31 @@ impl Shell {
                     .child(
                         div()
                             .id("browser-form-scroll")
+                            .track_scroll(&self.browsers.form_scroll)
                             .min_h_0()
                             .flex_1()
                             .overflow_y_scroll()
                             .p(px(12.))
-                            .child(body),
+                            .child(essentials),
+                    )
+                    .child(
+                        row()
+                            .flex_none()
+                            .min_h(px(50.))
+                            .gap(px(8.))
+                            .px(px(12.))
+                            .border_t_1()
+                            .border_color(p.edge)
+                            .bg(p.surface)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.))
+                                    .text_color(p.muted)
+                                    .child(footer_label),
+                            )
+                            .child(save.flex_none()),
                     ),
             )
             .into_any_element()
@@ -1805,12 +2312,18 @@ impl Shell {
                             draft.icon = roll();
                             s.browser_editor(draft, false, win, cx);
                         }
-                        _ => s.act(
-                            Request::RemoveBrowserProfile {
-                                name: profile.name.clone(),
-                            },
-                            cx,
-                        ),
+                        _ => {
+                            #[cfg(all(windows, target_arch = "x86_64"))]
+                            if s.browsers.helium_queue.remove(&profile.name) {
+                                s.browsers.starting.remove(&profile.name);
+                            }
+                            s.act(
+                                Request::RemoveBrowserProfile {
+                                    name: profile.name.clone(),
+                                },
+                                cx,
+                            );
+                        }
                     }
                     cx.notify();
                 })),

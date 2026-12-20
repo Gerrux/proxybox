@@ -1531,6 +1531,37 @@ const LUCIDE_GLYPHS: &[LucideGlyph] = &[
         ring: false,
         frame: None,
     },
+    // pencil-line
+    LucideGlyph {
+        lines: &[
+            [4., 20., 5., 15.], [5., 15., 15., 5.], [15., 5., 19., 9.],
+            [19., 9., 9., 19.], [9., 19., 4., 20.], [12., 8., 16., 12.],
+        ],
+        ring: false,
+        frame: None,
+    },
+    // rocket
+    LucideGlyph {
+        lines: &[
+            [8., 14., 9., 10.], [9., 10., 14., 5.], [14., 5., 20., 4.],
+            [20., 4., 19., 10.], [19., 10., 14., 15.], [14., 15., 10., 16.],
+            [10., 16., 8., 14.], [8., 14., 5., 14.], [14., 15., 14., 18.],
+            [7., 17., 4., 20.],
+        ],
+        ring: false,
+        frame: None,
+    },
+    // sparkle
+    LucideGlyph {
+        lines: &[
+            [12., 3., 15., 9.], [15., 9., 21., 12.],
+            [21., 12., 15., 15.], [15., 15., 12., 21.],
+            [12., 21., 9., 15.], [9., 15., 3., 12.],
+            [3., 12., 9., 9.], [9., 9., 12., 3.],
+        ],
+        ring: false,
+        frame: None,
+    },
 ];
 
 impl LucideGlyph {
@@ -1564,25 +1595,18 @@ impl LucideGlyph {
     }
 }
 
-/// Рисунки Twemoji v14.0.2. Исходные PNG 72×72 сохранены как RGBA, чтобы
-/// сборка значка не зависела от установленного шрифта или декодера.
+/// Символы для списка профилей и панели задач. Номера соответствуют рисункам
+/// выше. Автоматический выбор использует исходные шесть символов.
 #[derive(Clone, Copy)]
-pub enum BrowserEmoji {
-    Compass,
-    Pencil,
-    Rocket,
-    Sparkles,
-}
-
-impl BrowserEmoji {
-    fn artwork(self) -> &'static [u8; 72 * 72 * 4] {
-        match self {
-            Self::Compass => include_bytes!("../assets/browser-icons/compass.rgba"),
-            Self::Pencil => include_bytes!("../assets/browser-icons/pencil.rgba"),
-            Self::Rocket => include_bytes!("../assets/browser-icons/rocket.rgba"),
-            Self::Sparkles => include_bytes!("../assets/browser-icons/sparkles.rgba"),
-        }
-    }
+pub enum BrowserGlyph {
+    Window = 0,
+    Crosshair = 1,
+    Chart = 2,
+    Terminal = 3,
+    Compass = 4,
+    Pencil = 6,
+    Rocket = 7,
+    Sparkles = 8,
 }
 
 /// Свет проходит через цветную основу и два перекрывающихся слоя.
@@ -1595,7 +1619,7 @@ struct ProfileGlass {
 impl ProfileGlass {
     fn new(accent: [f32; 3]) -> Self {
         Self {
-            tint: std::array::from_fn(|i| accent[i] * 0.78 + [109., 37., 22.][i] * 0.22),
+            tint: std::array::from_fn(|i| accent[i] * 0.78 + [22., 37., 109.][i] * 0.22),
             ink: accent.map(|channel| 20. + channel * 0.13),
         }
     }
@@ -1629,25 +1653,64 @@ impl ProfileGlass {
     }
 }
 
-/// Значок профиля: символ Lucide или рисунок Twemoji на полупрозрачном
-/// стекле в цвет профиля.
-///
-/// Цвет приходит снаружи, а не считается здесь: тот же цвет окно рисует точкой
-/// в списке профилей, и посчитанный дважды он разъехался бы на первой же правке
-/// палитры — а разъехавшись, стал бы врать про то, какое окно чьё.
-///
-/// В файле несколько картинок (16, 32, 48, 256): WM_SETICON с маленьким
-/// 16×16 на Windows 11 не обновляет значок в панели задач (см. коммент
-/// `paint_icon`), а один 32×32 выглядит размыто на HiDPI. 256×256 (>64К)
-/// кодируется нулём в ICONDIRENTRY по спецификации.
-pub fn icon_bytes((r, g, b): (u8, u8, u8), emoji: Option<BrowserEmoji>) -> Vec<u8> {
-    const SIZES: &[usize] = &[16, 32, 48, 256];
-    let glass = ProfileGlass::new([b, g, r].map(f32::from));
-    let symbol_index =
-        (usize::from(r) * 3 + usize::from(g) * 5 + usize::from(b) * 7) % LUCIDE_GLYPHS.len();
+/// Рисунок профиля для редактора, списка и Windows ICO в обычном RGBA.
+pub fn browser_icon_rgba((r, g, b): (u8, u8, u8), glyph: Option<BrowserGlyph>, size: usize) -> Vec<u8> {
+    let glass = ProfileGlass::new([r, g, b].map(f32::from));
+    let symbol_index = glyph.map_or_else(
+        || (usize::from(r) * 3 + usize::from(g) * 5 + usize::from(b) * 7) % 6,
+        |glyph| glyph as usize,
+    );
     let glyph = &LUCIDE_GLYPHS[symbol_index];
-    let emoji = emoji.map(BrowserEmoji::artwork);
 
+    let mut pixels = Vec::with_capacity(size * size * 4);
+    for row in 0..size {
+        for col in 0..size {
+            let mut alpha = 0.;
+            let mut pixel = [0.; 3];
+            for (dy, dx) in [(0.25, 0.25), (0.25, 0.75), (0.75, 0.25), (0.75, 0.75)] {
+                let x = (col as f32 + dx) / size as f32;
+                let y = (row as f32 + dy) / size as f32;
+                let Some((background, opacity)) = glass.sample(x, y) else {
+                    continue;
+                };
+                let stamp_x = 0.5 + (x - 0.5) * 1.16;
+                let stamp_y = 0.5 + (y - 0.5) * 1.16;
+                let (foreground, foreground_alpha) = if glyph.covers(stamp_x, stamp_y) {
+                    (glass.ink, 0.96)
+                } else if glyph.covers(stamp_x, stamp_y - 0.024) {
+                    ([255.; 3], 0.42)
+                } else {
+                    ([0.; 3], 0.)
+                };
+                // Сначала смешиваем и сглаживаем с учётом прозрачности,
+                // потом записываем в ICO обычный, непредумноженный BGRA.
+                let background_alpha = opacity * (1. - foreground_alpha);
+                alpha += foreground_alpha + background_alpha;
+                for (i, total) in pixel.iter_mut().enumerate() {
+                    *total +=
+                        foreground[i] * foreground_alpha + background[i] * background_alpha;
+                }
+            }
+            let pixel_alpha = (alpha * (255. / 4.)).round() as u8;
+            if pixel_alpha == 0 {
+                pixels.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let [r, g, b] = pixel.map(|value| (value / alpha).round() as u8);
+                pixels.extend_from_slice(&[r, g, b, pixel_alpha]);
+            }
+        }
+    }
+    pixels
+}
+
+/// Значок в нескольких размерах для окна и панели задач Windows.
+pub fn icon_bytes(rgb: (u8, u8, u8), glyph: Option<BrowserGlyph>) -> Vec<u8> {
+    encode_profile_ico(|size| browser_icon_rgba(rgb, glyph, size))
+}
+
+/// Собирает ICO из квадратных изображений RGBA для каждого размера Windows.
+pub fn encode_profile_ico(mut render: impl FnMut(usize) -> Vec<u8>) -> Vec<u8> {
+    const SIZES: &[usize] = &[16, 32, 48, 256];
     struct Image {
         size: usize,
         header: [u8; 40],
@@ -1660,44 +1723,12 @@ pub fn icon_bytes((r, g, b): (u8, u8, u8), emoji: Option<BrowserEmoji>) -> Vec<u
         let mut pixels = Vec::with_capacity(size * size * 4);
         let mask_stride = size.div_ceil(32) * 4;
         let mut mask = vec![0u8; mask_stride * size];
-        for stored_row in 0..size {
-            let row = size - 1 - stored_row;
-            for col in 0..size {
-                let mut alpha = 0.;
-                let mut pixel = [0.; 3];
-                for (dy, dx) in [(0.25, 0.25), (0.25, 0.75), (0.75, 0.25), (0.75, 0.75)] {
-                    let x = (col as f32 + dx) / size as f32;
-                    let y = (row as f32 + dy) / size as f32;
-                    let Some((background, opacity)) = glass.sample(x, y) else {
-                        continue;
-                    };
-                    let stamp_x = 0.5 + (x - 0.5) * 1.16;
-                    let stamp_y = 0.5 + (y - 0.5) * 1.16;
-                    let (foreground, foreground_alpha) = if let Some(emoji) = emoji {
-                        emoji_sample(emoji, stamp_x, stamp_y)
-                    } else if glyph.covers(stamp_x, stamp_y) {
-                        (glass.ink, 0.96)
-                    } else if glyph.covers(stamp_x, stamp_y - 0.024) {
-                        ([255.; 3], 0.42)
-                    } else {
-                        ([0.; 3], 0.)
-                    };
-                    // Сначала смешиваем и сглаживаем с учётом прозрачности,
-                    // потом записываем в ICO обычный, непредумноженный BGRA.
-                    let background_alpha = opacity * (1. - foreground_alpha);
-                    alpha += foreground_alpha + background_alpha;
-                    for (i, total) in pixel.iter_mut().enumerate() {
-                        *total +=
-                            foreground[i] * foreground_alpha + background[i] * background_alpha;
-                    }
-                }
-                let pixel_alpha = (alpha * (255. / 4.)).round() as u8;
-                if pixel_alpha == 0 {
-                    pixels.extend_from_slice(&[0, 0, 0, 0]);
-                    mask[stored_row * mask_stride + col / 8] |= 0x80 >> (col % 8);
-                } else {
-                    let [b, g, r] = pixel.map(|value| (value / alpha).round() as u8);
-                    pixels.extend_from_slice(&[b, g, r, pixel_alpha]);
+        let rgba = render(size);
+        for (row, line) in rgba.chunks_exact(size * 4).rev().enumerate() {
+            for (col, pixel) in line.chunks_exact(4).enumerate() {
+                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+                if pixel[3] == 0 {
+                    mask[row * mask_stride + col / 8] |= 0x80 >> (col % 8);
                 }
             }
         }
@@ -1740,17 +1771,6 @@ pub fn icon_bytes((r, g, b): (u8, u8, u8), emoji: Option<BrowserEmoji>) -> Vec<u
         ico.extend_from_slice(&im.mask);
     }
     ico
-}
-
-fn emoji_sample(emoji: &[u8; 72 * 72 * 4], x: f32, y: f32) -> ([f32; 3], f32) {
-    const AREA: std::ops::Range<f32> = 0.18..0.82;
-    if !AREA.contains(&x) || !AREA.contains(&y) {
-        return ([0.; 3], 0.);
-    }
-    let locate = |v: f32| (((v - AREA.start) / (AREA.end - AREA.start) * 72.) as usize).min(71);
-    let offset = (locate(y) * 72 + locate(x)) * 4;
-    let [r, g, b, alpha] = emoji[offset..offset + 4].try_into().unwrap();
-    ([b, g, r].map(f32::from), f32::from(alpha) / 255.)
 }
 
 #[cfg(test)]
@@ -1802,11 +1822,27 @@ mod tests {
             assert_ne!(ico[offset + size * size * 4] & 0x80, 0, "угол отражён в маске");
         }
         assert_ne!(ico, icon_bytes((0x2e, 0xb8, 0x72), None), "цвет доезжает до пикселей");
-        for emoji in [BrowserEmoji::Compass, BrowserEmoji::Pencil, BrowserEmoji::Rocket, BrowserEmoji::Sparkles] {
-            let rendered = icon_bytes((0x4c, 0x8d, 0xff), Some(emoji));
-            assert_eq!(rendered.len(), ico.len());
-            assert_ne!(rendered, ico, "эмодзи виден в значке");
-        }
+        let explicit_icons: std::collections::BTreeSet<_> = [
+            BrowserGlyph::Compass, BrowserGlyph::Pencil, BrowserGlyph::Rocket, BrowserGlyph::Sparkles,
+            BrowserGlyph::Window, BrowserGlyph::Crosshair, BrowserGlyph::Chart, BrowserGlyph::Terminal,
+        ].map(|glyph| browser_icon_rgba((0x4c, 0x8d, 0xff), Some(glyph), 32))
+            .into_iter().collect();
+        assert_eq!(explicit_icons.len(), 8, "каждый рисунок отличим в панели задач");
+    }
+
+    #[test]
+    fn taskbar_ico_matches_profile_preview_pixels() {
+        let color = (0xe9, 0x85, 0x4b);
+        let glyph = Some(BrowserGlyph::Rocket);
+        let ico = icon_bytes(color, glyph);
+        let preview = browser_icon_rgba(color, glyph, 32);
+        let offset = u32::from_le_bytes(ico[34..38].try_into().unwrap()) as usize + 40;
+        let dib = &ico[offset..offset + 32 * 32 * 4];
+        let rgba: Vec<_> = dib.chunks_exact(32 * 4).rev()
+            .flat_map(|row| row.chunks_exact(4))
+            .flat_map(|px| [px[2], px[1], px[0], px[3]])
+            .collect();
+        assert_eq!(rgba, preview);
     }
 
     /// Идентификатор задачи обязан влезать в предел шелла и быть без

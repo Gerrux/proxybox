@@ -300,6 +300,12 @@ pub struct BrowserProfile {
     /// Значок окна в панели задач. Старым профилям соответствует Lucide.
     #[serde(default)]
     pub window_icon: BrowserWindowIcon,
+    /// Цвет из редактора профиля. Без явного RGB цвет вычисляется из зерна.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_color: Option<u32>,
+    /// Загруженная иконка профиля в виде небольшого PNG в Base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_icon: Option<String>,
     /// Метки, по которым список отбирается: «работа», «магазин», «US». Служба
     /// в них не смотрит, но держит их она: список профилей тот же на второй
     /// машине, и расставлять метки заново никто не станет.
@@ -344,6 +350,8 @@ impl Default for BrowserProfile {
             lang: String::new(),
             icon: String::new(),
             window_icon: BrowserWindowIcon::default(),
+            icon_color: None,
+            custom_icon: None,
             tags: Vec::new(),
             ephemeral: false,
             engine: Engine::default(),
@@ -362,6 +370,10 @@ pub enum BrowserWindowIcon {
     Pencil,
     Rocket,
     Sparkles,
+    Window,
+    Crosshair,
+    Chart,
+    Terminal,
 }
 
 impl BrowserWindowIcon {
@@ -372,6 +384,10 @@ impl BrowserWindowIcon {
             Self::Pencil => "pencil",
             Self::Rocket => "rocket",
             Self::Sparkles => "sparkles",
+            Self::Window => "window",
+            Self::Crosshair => "crosshair",
+            Self::Chart => "chart",
+            Self::Terminal => "terminal",
         }
     }
 }
@@ -1489,6 +1505,8 @@ mod tests {
                     lang: "nl-NL,nl,en-US,en".into(),
                     icon: "k3f9qa".into(),
                     window_icon: BrowserWindowIcon::Compass,
+                    icon_color: Some(0x4c8dff),
+                    custom_icon: Some("fixture-png".into()),
                     tags: vec!["магазин".into()],
                     ephemeral: true,
                     engine: Engine::Firefox,
@@ -1686,6 +1704,8 @@ mod tests {
         }))
         .unwrap();
         assert!(profile.compatibility, "обновление не должно включать DevTools/RFP молча");
+        assert_eq!(profile.icon_color, None);
+        assert_eq!(profile.engine, Engine::Chromium);
         assert!(BrowserProfile::default().compatibility, "новый профиль тоже должен быть совместимым");
         assert_eq!(profile.window_icon, BrowserWindowIcon::Lucide);
     }

@@ -450,6 +450,8 @@ fn parse(args: &[String]) -> Result<Request, String> {
                     // мышью, а пустое означает «по имени».
                     icon: String::new(),
                     window_icon: core_ipc::BrowserWindowIcon::default(),
+                    icon_color: None,
+                    custom_icon: None,
                     // Метки и одноразовость — дело списка в окне: консоль
                     // заводит профиль, отбирать в ней нечего.
                     tags: Vec::new(),

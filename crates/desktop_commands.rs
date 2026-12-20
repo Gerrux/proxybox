@@ -128,6 +128,7 @@ pub(super) fn open_browser(
     lang: String,
     color: String,
     window_icon: core_ipc::BrowserWindowIcon,
+    imported_ico: Option<Vec<u8>>,
     once: bool,
     engine: String,
     timezone: String,
@@ -225,7 +226,7 @@ pub(super) fn open_browser(
     let icon = if open {
         None
     } else {
-        prepare_browser_icon(&data, &color, window_icon)
+        prepare_browser_icon(&data, &color, window_icon, imported_ico)
     };
     let mut child = command.spawn().map_err(|e| format!("{path}: {e}"))?;
     #[cfg(windows)]
@@ -241,7 +242,7 @@ pub(super) fn open_browser(
         });
     }
     #[cfg(not(windows))]
-    let _ = (timezone, window_icon);
+    let _ = (timezone, window_icon, imported_ico);
     #[cfg(windows)]
     if managed && !open {
         let pid = child.id();
@@ -380,6 +381,22 @@ fn set_accept_language(data: &std::path::Path, lang: &str) {
     let _ = std::fs::write(&file, prefs.to_string());
 }
 
+pub(super) fn browser_glyph(window_icon: core_ipc::BrowserWindowIcon) -> Option<core_apps::BrowserGlyph> {
+    use core_apps::BrowserGlyph;
+    use core_ipc::BrowserWindowIcon;
+    match window_icon {
+        BrowserWindowIcon::Lucide => None,
+        BrowserWindowIcon::Compass => Some(BrowserGlyph::Compass),
+        BrowserWindowIcon::Pencil => Some(BrowserGlyph::Pencil),
+        BrowserWindowIcon::Rocket => Some(BrowserGlyph::Rocket),
+        BrowserWindowIcon::Sparkles => Some(BrowserGlyph::Sparkles),
+        BrowserWindowIcon::Window => Some(BrowserGlyph::Window),
+        BrowserWindowIcon::Crosshair => Some(BrowserGlyph::Crosshair),
+        BrowserWindowIcon::Chart => Some(BrowserGlyph::Chart),
+        BrowserWindowIcon::Terminal => Some(BrowserGlyph::Terminal),
+    }
+}
+
 /// Пишем значок до запуска, пока браузер не начал читать настройки профиля.
 /// Для уже открытого профиля значком продолжает заниматься поток его окна.
 #[cfg(windows)]
@@ -387,21 +404,21 @@ fn prepare_browser_icon(
     data: &Path,
     color: &str,
     window_icon: core_ipc::BrowserWindowIcon,
+    imported_ico: Option<Vec<u8>>,
 ) -> Option<PathBuf> {
-    use core_apps::BrowserEmoji;
-    use core_ipc::BrowserWindowIcon;
-
-    let rgb = profile_rgb(color)?;
-    let icon = data.join(format!("profile-glass-{}.ico", window_icon.as_str()));
-    let emoji = match window_icon {
-        BrowserWindowIcon::Lucide => None,
-        BrowserWindowIcon::Compass => Some(BrowserEmoji::Compass),
-        BrowserWindowIcon::Pencil => Some(BrowserEmoji::Pencil),
-        BrowserWindowIcon::Rocket => Some(BrowserEmoji::Rocket),
-        BrowserWindowIcon::Sparkles => Some(BrowserEmoji::Sparkles),
+    let (name, bytes) = if let Some(bytes) = imported_ico {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let revision = BuildHasherDefault::<DefaultHasher>::new().hash_one(&bytes);
+        (format!("profile-custom-{revision:016x}.ico"), bytes)
+    } else {
+        let rgb = profile_rgb(color)?;
+        (
+            format!("profile-glass-{}-{}.ico", window_icon.as_str(), color.trim_start_matches('#')),
+            core_apps::icon_bytes(rgb, browser_glyph(window_icon)),
+        )
     };
+    let icon = data.join(name);
     std::fs::create_dir_all(data).ok()?;
-    let bytes = core_apps::icon_bytes(rgb, emoji);
     std::fs::write(&icon, &bytes).ok()?;
     // Хром хранит иконку профиля отдельно и сам ставит её в
     // PKEY_AppUserModel_RelaunchIconResource (Google Profile.ico внутри

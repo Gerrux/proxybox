@@ -170,7 +170,7 @@ fn open_browser(
     compatibility: bool,
 ) -> Result<(), String> {
     desktop_commands::open_browser(
-        port, profile, ua, lang, color, core_ipc::BrowserWindowIcon::default(),
+        port, profile, ua, lang, color, core_ipc::BrowserWindowIcon::default(), None,
         once, engine, timezone, compatibility, None,
     )
 }
