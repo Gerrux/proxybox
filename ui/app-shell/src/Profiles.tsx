@@ -2266,7 +2266,7 @@ function Rows({
               >
                 {phase === "running" ? (
                   <span title={s.probeRunning}>
-                    <span aria-hidden="true" className="text-[10px] text-accent motion-safe:animate-pulse">•••</span>
+                    <span aria-hidden="true" className="text-accent motion-safe:animate-pulse">•••</span>
                     <span className="sr-only">{s.probeRunning}</span>
                   </span>
                 ) : probe && phase !== "queued" ? (

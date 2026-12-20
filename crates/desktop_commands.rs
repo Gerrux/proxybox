@@ -423,13 +423,15 @@ fn prepare_browser_icon(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
         Err(_) => return Some(icon),
     };
-    if let Some(root) = settings.as_object_mut()
-        && let Some(profile) = root
+    let profile = settings.as_object_mut().and_then(|root| {
+        root
             .entry("profile")
             .or_insert_with(|| serde_json::json!({}))
             .as_object_mut()
-        && profile.get("icon_version").and_then(|v| v.as_i64()).unwrap_or(0) < 10
-    {
+    });
+    if let Some(profile) = profile.filter(|profile| {
+        profile.get("icon_version").and_then(|v| v.as_i64()).unwrap_or(0) < 10
+    }) {
         profile.insert("icon_version".into(), serde_json::Value::Number(10.into()));
         let _ = std::fs::write(&prefs, settings.to_string());
     }
