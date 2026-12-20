@@ -38,11 +38,8 @@ fi
 # туннеле» проверяется полностью. Непроверенным остаётся сам TUN: для него
 # нужен сервер на другой машине, а его у CI нет. Записано в фазу 0.
 export PG_TUN=0
-# Уборщик не ждёт, пока служба разберёт SIGTERM сама: `kill $(jobs -p)` не
-# делает `wait`, а trap может сработать и раньше, чем guard(false)/stop()
-# успеют погасить sing-box (сорванное утверждение на середине, отказ шага).
-# kill -9 по pid-файлу — страховка на этот случай, а не единственный путь
-# уборки: с job 3 служба вне Windows сама гасит sing-box по SIGTERM.
+# При досрочном выходе служба могла ещё не успеть погасить sing-box.
+# Страхуемся по pid-файлу и снимаем замок перед ожиданием фоновых задач.
 cleanup() {
   kill $(jobs -p) 2>/dev/null || true
   kill -9 "$(cat "$XDG_CONFIG_HOME/proxybox/singbox.pid" 2>/dev/null)" 2>/dev/null || true
@@ -53,6 +50,9 @@ cleanup() {
   if [ "$FULL" = "1" ]; then
     nft delete table inet proxybox >/dev/null 2>&1 || true
   fi
+  # По SIGTERM служба сохраняет состояние. Удаление каталога во время
+  # записи иногда заканчивалось ошибкой Directory not empty даже при успехе.
+  wait
   rm -rf "$WORK"
 }
 trap cleanup EXIT
