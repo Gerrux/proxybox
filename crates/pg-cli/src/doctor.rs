@@ -58,14 +58,6 @@ fn sc_running(out: &str) -> bool {
         == Some(4)
 }
 
-/// `reg query … /v ProxyEnable` → включён ли системный прокси.
-fn proxy_enabled(out: &str) -> bool {
-    out.split_whitespace()
-        .last()
-        .and_then(|t| u32::from_str_radix(t.trim_start_matches("0x"), 16).ok())
-        .is_some_and(|v| v != 0)
-}
-
 #[cfg(windows)]
 fn out(cmd: &str, args: &[&str]) -> Option<String> {
     let o = std::process::Command::new(cmd).args(args).output().ok()?;
@@ -144,14 +136,14 @@ fn platform_checks() -> Vec<Check> {
         ),
     });
 
-    const PROXY_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-    v.push(match out("reg", &["query", PROXY_KEY, "/v", "ProxyEnable"]) {
-        Some(o) if proxy_enabled(&o) => check(
+    v.push(if core_adapters::system_proxy().is_some() {
+        check(
             &t("системный прокси"),
             Level::Warn,
             t("включён — трафик уходит в него до туннеля, проба может врать; выключите, если он не ваш"),
-        ),
-        _ => check(&t("системный прокси"), Level::Ok, t("выключен")),
+        )
+    } else {
+        check(&t("системный прокси"), Level::Ok, t("выключен"))
     });
 
     let foreign = core_adapters::foreign_tunnels(core_tunnel_settings::TUN_NAME);
@@ -271,15 +263,6 @@ mod tests {
         assert!(!sc_running(stopped));
         assert!(sc_running(ru), "число состояния не переводится, на него и опираемся");
         assert!(!sc_running(""), "службы нет — считаем, что не работает");
-    }
-
-    #[test]
-    fn proxy_flag_is_hex() {
-        let on = "\r\nHKEY_CURRENT_USER\\...\\Internet Settings\r\n    ProxyEnable    REG_DWORD    0x1\r\n";
-        let off = "\r\nHKEY_CURRENT_USER\\...\\Internet Settings\r\n    ProxyEnable    REG_DWORD    0x0\r\n";
-        assert!(proxy_enabled(on));
-        assert!(!proxy_enabled(off));
-        assert!(!proxy_enabled(""), "ключа нет — прокси не настроен");
     }
 
     /// Ненулевой код возврата — только на Fail: предупреждения скрипт не ломают.
