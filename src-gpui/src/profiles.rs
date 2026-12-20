@@ -998,7 +998,7 @@ impl Shell {
             let draggable = allow_drag && filtered.is_none();
             let mut child_index = 0;
             let mut sticky_group = None;
-            let mut sticky_top = px(0.);
+            let mut sticky_height = px(0.);
             let mut next_top = None;
             for (sub, nodes) in groups {
                 if filtered
@@ -1033,7 +1033,7 @@ impl Shell {
                     if let Some(bounds) = scroll.bounds_for_item(child_index) {
                         if bounds.top() < scroll_top {
                             sticky_group = Some(group);
-                            sticky_top = bounds.size.height;
+                            sticky_height = bounds.size.height;
                         } else if next_top.is_none() {
                             next_top = Some(bounds.top() - scroll_top);
                         }
@@ -1067,17 +1067,19 @@ impl Shell {
             }
             if let Some(group) = sticky_group {
                 let top = next_top
-                    .map(|next| (next - sticky_top).min(px(0.)))
+                    .map(|next| (next - sticky_height).min(px(0.)))
                     .unwrap_or(px(0.));
                 sticky = Some(
                     div()
                         .id("profiles-sticky-header")
+                        // Полупрозрачный фон заголовка рисуется поверх фона панели.
+                        .bg(self.p.bg)
                         .block_mouse_except_scroll()
                         .absolute()
                         .left_0()
                         .right_0()
                         .top(top)
-                        .child(self.profile_header(group, cx)),
+                        .child(self.profile_header(group, cx).h(sticky_height)),
                 );
             }
         }
@@ -1731,6 +1733,7 @@ impl Shell {
             .id(format!("profiles-group-{key}"))
             .group(format!("profiles-head-hover-{key}"))
             .h(px(36.))
+            .flex_shrink_0()
             .pl(px(16.))
             .pr(px(8.))
             .gap(px(8.))
@@ -1810,6 +1813,8 @@ impl Shell {
                 })
                 .child(count),
         );
+        let action_size = px(28.);
+        let action_gap = px(2.);
         if let Some(sub) = sub {
             let items = self.profile_sub_menu(sub);
             let right_click = items.clone();
@@ -1817,16 +1822,16 @@ impl Shell {
             header = header
                 .child(
                     row()
-                        .gap(px(2.))
+                        .gap(action_gap)
                         .child(
                             self.profile_refresh_button(sub, "head", cx)
-                                .size(px(28.))
+                                .size(action_size)
                                 .opacity(0.)
                                 .group_hover(group.clone(), |el| el.opacity(1.)),
                         )
                         .child(
                             self.profile_menu_button(format!("profiles-sub-menu-{key}"), items, cx)
-                                .size(px(28.))
+                                .size(action_size)
                                 .opacity(0.)
                                 .group_hover(group, |el| el.opacity(1.)),
                         ),
@@ -1855,6 +1860,8 @@ impl Shell {
                     cx,
                 );
             }
+        } else {
+            header = header.child(div().flex_shrink_0().w(action_size * 2. + action_gap));
         }
         header
     }
