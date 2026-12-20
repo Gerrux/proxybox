@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.6'
+          go-version: '1.26.12'
           cache: false
 
       # Версию установщика сверяем с тегом, а версию исполняемого
@@ -45,10 +45,6 @@ jobs:
         working-directory: src-gpui
         run: cargo test --release --locked
 
-      # cargo-tauri ставится из исходников, это минуты. Кеш не заводим: релиз
-      # собирается по тегу, а не на каждый пуш.
-      - run: cargo install tauri-cli --version "^2" --locked
-
       # sidecars.ps1 использует то же ядро, которое прошло тесты.
       # Без -Thumbprint установщик выходит неподписанным: сертификата у проекта
       # нет, а класть в секреты пока нечего.
@@ -59,14 +55,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $exe = Get-ChildItem src-tauri/target/gpui/release/bundle/nsis/*.exe | Select-Object -First 1
-          if (-not $exe) { throw "установщик не собрался" }
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart("v")
+          $exe = Get-Item -LiteralPath "target/nsis/proxybox_${version}_x64-setup.exe" -ErrorAction Stop
           # Релиз к этому моменту может уже существовать: повторный прогон по
           # тому же тегу (упал linux-job, тег переставлен на исправление) иначе
           # упирается в "release already exists" и роняет windows-job, а с ним
           # и linux-job, который его ждёт. Тот же смысл, что у --clobber ниже:
           # выпуск обязан довозиться, а не чиниться руками.
-          $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $exe.FullName --clobber
@@ -96,7 +92,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.6'
+          go-version: '1.26.12'
           cache: false
 
       # Тот же смысл, что и в windows-job, тем же способом: версия

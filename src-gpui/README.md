@@ -31,7 +31,7 @@ cargo test --locked
 - `src/layout.rs`, `src/status.rs`, `src/map.rs` и `src/widgets.rs` отвечают за компоновку, состояние сети, карту, графики и общие элементы.
 - `src/profiles.rs`, `apps.rs`, `browsers.rs`, `journal.rs`, `conns.rs`, `settings.rs` и `welcome.rs` реализуют разделы интерфейса. `tray.rs` и `flyout.rs` отвечают за трей и всплывающее окно.
 - `build.rs` извлекает шесть словарей, векторные контуры и геометрию карты из исходников клиента 0.9.2. Изменения формата словарей проверяются при сборке. Node.js, Tauri и WebView для работы и сборки GPUI не требуются.
-- Оба клиента используют общие системные команды из [desktop_commands.rs](../crates/desktop_commands.rs). Установщик Windows включает GPUI. Tauri CLI упаковывает готовое окно в NSIS. Для Linux сохраняется приложение Tauri. Исходная версия Windows с WebView доступна в [отдельной ветке](https://github.com/Gerrux/proxybox/tree/codex/webview-0.9.2).
+- Оба клиента используют общие системные команды из [desktop_commands.rs](../crates/desktop_commands.rs). Установщик Windows включает GPUI. MakeNSIS упаковывает готовое окно через `installer/build.ps1`. Для Linux сохраняется приложение Tauri. Исходная версия Windows с WebView доступна в [отдельной ветке](https://github.com/Gerrux/proxybox/tree/codex/webview-0.9.2).
 
 ## Ресурсы
 

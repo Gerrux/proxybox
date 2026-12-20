@@ -1988,6 +1988,18 @@ mod tests {
             assert!(listed.iter().any(|l| l == name), "языка {name} нет в bundle.windows.nsis.languages");
         }
 
+        let gpui = include_str!("../../../installer/proxybox.nsi");
+        let gpui_languages: Vec<_> = gpui
+            .lines()
+            .filter_map(|line| line.strip_prefix("!insertmacro MUI_LANGUAGE "))
+            .map(|language| language.trim_matches('"'))
+            .collect();
+        assert_eq!(gpui_languages.len(), NSIS.len(), "список языков GPUI разошёлся со службой");
+        assert_eq!(gpui_languages.first(), Some(&"English"), "язык установщика по умолчанию");
+        for (_, name) in NSIS {
+            assert!(gpui_languages.contains(&name), "языка {name} нет в пакете GPUI");
+        }
+
         // Свои строки установщика (остановка службы, регистрация, отказ) выбирает
         // макрос PB_SAY. Английский там до всех проверок, поэтому ветки у него
         // нет; у остальных пяти она обязана быть, иначе язык молча покажет
