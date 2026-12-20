@@ -157,10 +157,11 @@ Firefox человека — и с `-wait-for-browser`: `firefox.exe` на Windo
 
 ## Что видит сайт
 
-`--force-webrtc-ip-handling-policy=disable_non_proxied_udp` — не украшение. SOCKS5
-у Chromium везёт TCP, а WebRTC собирает кандидатов по UDP с настоящих
-интерфейсов: без этого флага STUN-запрос уходит мимо прокси и сайт видит
-настоящий адрес человека при поднятом туннеле.
+При запуске Chromium и Helium ProxyBox задаёт
+`--webrtc-ip-handling-policy=disable_non_proxied_udp`. Эта политика запрещает
+WebRTC отправлять UDP мимо прокси профиля. Без неё STUN может показать сайту
+адрес другого маршрута, хотя веб-страницы открываются через SOCKS. При
+обновлении ProxyBox уже запущенный профиль нужно закрыть и открыть снова.
 
 `--user-agent` меняет строку запроса и `navigator.userAgent`. Собирает её
 конструктор: платформа (настоящая, Windows, macOS, Linux), версия Chrome и

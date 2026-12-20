@@ -81,11 +81,9 @@ pub(super) fn browser_directory(local: &Path, profile: &str) -> PathBuf {
 /// `core_ipc::BrowserProfile`: строка запроса и `navigator.userAgent` меняются,
 /// `Sec-CH-UA` — нет.
 ///
-/// `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` — не украшение.
-/// SOCKS5 у Chromium везёт TCP, а WebRTC собирает кандидатов по UDP с настоящих
-/// интерфейсов: STUN-запрос уходит мимо прокси, и сайт видит настоящий адрес
-/// человека при поднятом туннеле. Обещание «прямого доступа не даёт ни на такт»
-/// без этого флага неправда.
+/// Политика `disable_non_proxied_udp` запрещает WebRTC отправлять UDP в обход
+/// прокси. Иначе STUN может показать сайту адрес другого маршрута даже тогда,
+/// когда все запросы страниц идут через SOCKS профиля.
 ///
 /// `--restore-last-session` — вкладки прошлого раза. Окно профиля открывают,
 /// чтобы вернуться к тому же аккаунту, и чистая стартовая страница заставляла
@@ -278,12 +276,33 @@ pub(super) fn chromium_command(
     command
         .arg(format!("--proxy-server=socks5://127.0.0.1:{port}"))
         .arg(data_option)
+        // Helium читает политику из параметра браузера. Старый параметр
+        // сохраняем для других сборок Chromium, которые его учитывают.
+        .arg("--webrtc-ip-handling-policy=disable_non_proxied_udp")
         .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
         .arg("--no-first-run");
     if managed {
         command.args(["--proxy-bypass-list=<-loopback>", "--disable-quic"]);
     }
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chromium_forbids_webrtc_udp_outside_the_profile_proxy() {
+        for managed in [false, true] {
+            let command =
+                chromium_command(Path::new("chrome"), Path::new("profile"), 12345, managed);
+            assert!(
+                command
+                    .get_args()
+                    .any(|arg| arg == "--webrtc-ip-handling-policy=disable_non_proxied_udp")
+            );
+        }
+    }
 }
 
 /// `Accept-Language` Chromium берёт из настроек профиля, а не из аргументов, —
