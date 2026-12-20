@@ -45,17 +45,22 @@ function isBareProxy(line: string): boolean {
   return /^(?:[^\s:/@]+:\d+(?::[^\s:@]+:\S+)?|[^\s/@]+@[^\s:/@]+:\d+)$/.test(line.trim());
 }
 
+function pasteLines(value: string): string[] {
+  return value.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
+}
+
+function isSubscription(line: string): boolean {
+  return /^https?:\/\//i.test(line) && !isProxyUrl(line);
+}
+
 function sniff(s: Strings, value: string): string | undefined {
   const text = value.trim();
   if (text === "") return undefined;
-  const lines = text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
+  if (text.startsWith("{")) return s.sniffJson;
+  const lines = pasteLines(text);
   if (lines.length > 1) return s.sniffList(lines.length);
   if (isProxyUrl(text) || isBareProxy(text) || /^socks5h?:\/\//i.test(text)) return s.sniffProxy;
   if (/^https?:\/\//i.test(text)) return s.sniffSub;
-  if (text.startsWith("{")) return s.sniffJson;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return s.sniffLink;
   return undefined;
 }
@@ -80,13 +85,10 @@ function imported(s: Strings, r: Response | null): Outcome {
   return { ok: true, note: lines.join("\n"), bad: r.data.added === 0 && r.data.skipped_total > 0 };
 }
 
-/** Есть ли во вставке адрес подписки. Предпросмотр нужен только ей: подписка
- *  заменяет свой набор целиком, и «нашли 84 узла, три уйдут — применить?»
- *  спрашивается до замены, а не сообщается после. Голые ссылки заводятся сразу,
- *  как и раньше: у них нечему пропадать, а лишний шаг на каждую — это лишний
- *  шаг. */
-function hasSubscription(text: string): boolean {
-  return text.split("\n").some((line) => /^https?:\/\//i.test(line.trim()) && !isProxyUrl(line));
+function hasImportEditor(value: string): boolean {
+  return value.trimStart().startsWith("{") || pasteLines(value).some(
+    (line) => !isSubscription(line) && (isBareProxy(line) || /^[a-z][a-z0-9+.-]*:\/\//i.test(line)),
+  );
 }
 
 /** Ответ предпросмотра — тем же счётом, но в будущем времени и с кнопкой
@@ -105,6 +107,37 @@ function previewed(s: Strings, r: Response | null, apply: () => Promise<Outcome>
     confirm: { label: s.previewApply, run: apply },
   };
 }
+
+function ProfileImport({ s, initial, act }: { s: Strings; initial: string; act: Act }) {
+  const [editing, setEditing] = useState(false);
+
+  return (
+    <AddField
+      placeholder={s.linkPlaceholder}
+      label={(value) => editing ? s.addProfile : hasImportEditor(value) ? s.edit : s.importLink}
+      busyLabel={s.importing}
+      fileLabel={editing ? undefined : s.fromFile}
+      hint={editing ? undefined : (value) => sniff(s, value)}
+      initial={initial}
+      renderInput={editing ? (value, change) => <NodeInput s={s} node={value} setNode={change} forImport /> : undefined}
+      onSubmit={async (link) => {
+        if (!editing && hasImportEditor(link)) {
+          setEditing(true);
+          return { ok: false };
+        }
+
+        const apply = async () => {
+          const outcome = imported(s, await act({ cmd: "add-profile", arg: { link } }));
+          if (outcome.ok) setEditing(false);
+          return outcome;
+        };
+        if (link.startsWith("{") || !pasteLines(link).some(isSubscription)) return apply();
+        return previewed(s, await act({ cmd: "preview", arg: { link } }), apply);
+      }}
+    />
+  );
+}
+
 
 /** Остаток по подписке словами: сколько израсходовано и до какого числа.
  *
@@ -1313,24 +1346,7 @@ export function Profiles({
               setPasted("");
             }}
           >
-            {/* Окно не закрывается на удачный импорт: ответом приезжает счёт
-                («заведено 12, пропущено 38»), и закрыть его вместе с окном
-                значило бы снова не сказать, куда делись остальные. */}
-            <AddField
-              placeholder={s.linkPlaceholder}
-              label={s.importLink}
-              busyLabel={s.importing}
-              fileLabel={s.fromFile}
-              hint={(value) => sniff(s, value)}
-              initial={pasted}
-              onSubmit={(link) => {
-                const apply = () => act({ cmd: "add-profile", arg: { link } }).then((r) => imported(s, r));
-                // Подписка — сперва счёт без замены, потом «Применить»;
-                // ссылки — сразу, у них нечему пропадать.
-                if (!hasSubscription(link)) return apply();
-                return act({ cmd: "preview", arg: { link } }).then((r) => previewed(s, r, apply));
-              }}
-            />
+            <ProfileImport s={s} initial={pasted} act={act} />
           </Modal>
         )}
         {!grouped && profiles.length === 0 ? (
@@ -1608,11 +1624,6 @@ function Editor({
 }) {
   const [want, setWant] = useState(name);
   const [node, setNode] = useState(text);
-  // Узел по частям — то, чем правят поля. Держится здесь, а не считается из
-  // строки на каждый кадр: стёртый на секунду адрес делает строку неразбираемой,
-  // и форма исчезала бы из-под рук ровно тогда, когда поле начинают перебивать.
-  const [p, setP] = useState<Parts | null>(() => linkParts(text));
-  const [fields, setFields] = useState(p != null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -1668,10 +1679,38 @@ function Editor({
           {s.cancel}
         </Button>
       </div>
+      <NodeInput s={s} node={node} setNode={setNode} />
+      <span className={`text-xs ${error ? "text-fault" : "text-muted"}`}>{error ?? (own ? s.editAsOwnHint : s.editNodeHint)}</span>
+    </form>
+  );
+}
+
+function NodeInput({
+  s,
+  node,
+  setNode,
+  forImport = false,
+}: {
+  s: Strings;
+  node: string;
+  setNode: (value: string) => void;
+  forImport?: boolean;
+}) {
+  const parse = forImport ? importLinkParts : linkParts;
+  // Поля сохраняются и пока ссылка недописана, например при замене адреса.
+  const [p, setP] = useState(() => parse(node));
+  const [fields, setFields] = useState(p != null);
+  const next = fields ? p : parse(node);
+  const update = (parts: Parts) => {
+    setP(parts);
+    setNode(assemble(parts));
+  };
+  return (
+    <div className="flex flex-col gap-2">
       {/* Развилка показывается только тогда, когда есть что показывать: у JSON
           полей нет, и переключатель с одним рабочим положением — это кнопка,
           которая ничего не делает. */}
-      {(p != null || linkParts(node) != null) && (
+      {next != null && (
         <Segmented
           className="self-start"
           options={[
@@ -1683,7 +1722,6 @@ function Editor({
             if (v === "text") return setFields(false);
             // Вернулись к полям после правки строкой — поля обязаны показать
             // то, что в строке сейчас, а не то, с чем форму открывали.
-            const next = linkParts(node);
             if (next) {
               setP(next);
               setFields(true);
@@ -1692,17 +1730,22 @@ function Editor({
           label={s.editNode}
         />
       )}
-      {fields && p ? (
-        <Fields
-          s={s}
-          value={p}
-          onChange={(next) => {
-            setP(next);
-            setNode(assemble(next));
-          }}
+      {forImport && fields && p && (
+        <input
+          autoFocus
+          value={decodeURIComponent(p.hash)}
+          onChange={(e) => update({ ...p, hash: encodeURIComponent(e.target.value) })}
+          placeholder={s.editName}
+          aria-label={s.editName}
+          spellCheck={false}
+          className={FIELD}
         />
+      )}
+      {fields && p ? (
+        <Fields s={s} value={p} onChange={update} />
       ) : (
         <textarea
+          autoFocus={forImport}
           value={node}
           // Ссылка — одна строка, но длинная: в один ряд она переносом уезжает
           // за край поля, и правят её вслепую. Три ряда её показывают целиком,
@@ -1714,10 +1757,7 @@ function Editor({
           className={`${FIELD.replace("h-8", "h-auto")} resize-none py-[5px] font-mono text-xs`}
         />
       )}
-      <span className={`text-xs ${error ? "text-fault" : "text-muted"}`}>
-        {error ?? (own ? s.editAsOwnHint : s.editNodeHint)}
-      </span>
-    </form>
+    </div>
   );
 }
 
@@ -1734,8 +1774,7 @@ type Parts = {
   host: string;
   port: string;
   params: [string, string][];
-  /** Имя узла из ссылки. Правку имени ведёт поле выше и отдельным полем
-   *  команды, поэтому фрагмент здесь только переносится как есть. */
+  /** Имя узла из ссылки в percent-encoding. */
   hash: string;
 };
 
@@ -1757,8 +1796,28 @@ function linkParts(link: string): Parts | null {
   }
 }
 
+function importLinkParts(link: string): Parts | null {
+  // Списки, JSON и ссылки с закодированным телом остаются редактируемым текстом.
+  if (/[\r\n]/.test(link) || !/^[a-z][a-z0-9+.-]*:\/\//i.test(link) || isSubscription(link)) return null;
+  const parts = linkParts(link);
+  if (!parts?.host || !parts.user || !Object.hasOwn(SECRET, parts.scheme)) return null;
+
+  try {
+    const url = new URL(link);
+    if (url.pathname !== "" && url.pathname !== "/") return null;
+    if (parts.password && SECRET[parts.scheme][1] == null) return null;
+    if (parts.scheme === "ss" && !parts.password) return null;
+    decodeURIComponent(parts.hash);
+    // URL убирает явно заданный порт по умолчанию у HTTP(S).
+    const authority = link.slice(link.indexOf("://") + 3).split(/[/?#]/, 1)[0];
+    return { ...parts, port: parts.port || /:(\d+)$/.exec(authority)?.[1] || "" };
+  } catch {
+    return null;
+  }
+}
+
 function assemble(p: Parts): string {
-  const secret = [p.user, p.password].filter((v) => v !== "").map(encodeURIComponent).join(":");
+  const secret = encodeURIComponent(p.user) + (p.password ? `:${encodeURIComponent(p.password)}` : "");
   const query = p.params
     .filter(([key]) => key !== "")
     .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
