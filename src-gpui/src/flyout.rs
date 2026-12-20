@@ -168,6 +168,8 @@ impl Shell {
             .flex_shrink_0()
             .bg(soft)
             .child(self.map(code.as_deref(), tone).absolute().inset_0())
+            // Фон темы приглушает карту под заголовком и показателями.
+            .child(div().absolute().inset_0().bg(p.bg.opacity(0.64)))
             .child(
                 row()
                     .relative()
