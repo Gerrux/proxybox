@@ -98,6 +98,48 @@ mod native {
         win.activate_window();
     }
 
+    pub(crate) fn foreground_window() -> isize {
+        unsafe { GetForegroundWindow() as isize }
+    }
+
+    pub(crate) fn activate_flyout(popup: WindowHandle<Shell>, previous: isize, cx: &mut AsyncApp) {
+        let Ok(Some(window)) = popup.update(cx, |_, win, _| hwnd(win).map(|h| h as isize)) else {
+            return;
+        };
+        let foreground = foreground_window();
+        if foreground == window {
+            return;
+        }
+        if foreground == previous || previous == 0 {
+            unsafe { SetForegroundWindow(window as HWND) };
+        }
+        // Windows can show the popup without granting it foreground focus.
+        // Until it gains focus, dismiss it when the user switches windows.
+        cx.spawn(async move |cx| {
+            let mut previous = previous;
+            loop {
+                let foreground = foreground_window();
+                if foreground == window {
+                    break;
+                }
+                if previous == 0 {
+                    previous = foreground;
+                }
+                if foreground != 0 && foreground != previous {
+                    let _ = popup.update(cx, |_, win, _| win.remove_window());
+                    break;
+                }
+                if popup.update(cx, |_, _, _| ()).is_err() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
     pub(crate) fn position(win: &Window, x: i32, y: i32) {
         let Some(window) = hwnd(win) else { return };
         unsafe {
@@ -503,7 +545,9 @@ mod native {
 }
 
 #[cfg(windows)]
-pub(super) use native::{Tray, hide, position, raise, second_instance, system_menu};
+pub(super) use native::{
+    Tray, activate_flyout, foreground_window, hide, position, raise, second_instance, system_menu,
+};
 
 #[cfg(not(windows))]
 pub(super) struct Tray;

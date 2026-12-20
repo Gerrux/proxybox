@@ -607,6 +607,8 @@ fn main() {
                         continue;
                     }
                     let events = tx.clone();
+                    #[cfg(windows)]
+                    let foreground_before_open = tray::foreground_window();
                     let options = cx.update(|cx| window_options(cx, false, true));
                     let popup = cx
                         .open_window(options, move |w, cx| {
@@ -615,7 +617,9 @@ fn main() {
                         })
                         .await;
                     if let Ok(popup) = popup {
-                        last_popup = Some(popup)
+                        #[cfg(windows)]
+                        tray::activate_flyout(popup, foreground_before_open, cx);
+                        last_popup = Some(popup);
                     } else {
                         let _ = main.update(cx, |_, w, _| tray::raise(w));
                     }
