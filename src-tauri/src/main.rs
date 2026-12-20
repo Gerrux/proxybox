@@ -364,7 +364,7 @@ fn inside(x: f32, y: f32) -> bool {
 
 /// Состояние словами: заголовок и строка под ним. Те же слова, что и в шапке
 /// окна, — оболочка не выдумывает своих, она показывает ответ службы.
-fn words(status: Option<&Status>) -> (String, String) {
+fn words(status: Option<&Status>, compact: bool) -> (String, String) {
     let Some(s) = status else {
         return (
             t("Служба не отвечает"),
@@ -389,6 +389,15 @@ fn words(status: Option<&Status>) -> (String, String) {
     if let (core_ipc::Tunnel::Up, Some(c)) = (s.tunnel, &s.country) {
         detail.push(c.clone());
     }
+    if compact && !detail.is_empty() {
+        // Ширину нативного меню задаёт самая длинная строка.
+        let mut node = detail.join(" · ");
+        if let Some((end, _)) = node.char_indices().nth(42) {
+            node.truncate(end);
+            node.push('…');
+        }
+        detail = vec![node];
+    }
     if let (core_ipc::Tunnel::Up, Some(ms)) = (s.tunnel, s.latency_ms) {
         detail.push(format!("{ms} ms"));
     }
@@ -398,6 +407,8 @@ fn words(status: Option<&Status>) -> (String, String) {
     // Охват называем всегда: «весь компьютер» меняет не состояние, а того, о
     // ком оно, и молчать об этом в трее нельзя — окна может не быть вовсе.
     match s.scope {
+        core_ipc::Scope::Split if compact && s.tunnel == core_ipc::Tunnel::Up => {}
+        core_ipc::Scope::Split if compact => detail.push(t("раздельно")),
         core_ipc::Scope::Split => detail.push(t("раздельно: выбранные приложения и наборы правил напрямую, остальное через туннель")),
         core_ipc::Scope::All => detail.push(t("весь компьютер")),
         core_ipc::Scope::Whitelist => {
@@ -420,7 +431,7 @@ fn words(status: Option<&Status>) -> (String, String) {
 /// сделать трей витриной. Цена — один клик до открытой сети, поэтому цену и
 /// написали прямо в пункте: он говорит, что случится, а не «выключить».
 fn build_menu(app: &tauri::AppHandle, status: Option<&Status>) -> tauri::Result<Menu<tauri::Wry>> {
-    let (title, detail) = words(status);
+    let (title, detail) = words(status, true);
     let menu = Menu::new(app)?;
     menu.append(&MenuItem::with_id(app, "state", title, false, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "detail", detail, false, None::<&str>)?)?;
@@ -691,7 +702,7 @@ fn tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 core_ipc::set_lang(s.lang);
             }
             let now = signature(status.as_ref());
-            let (title, detail) = words(status.as_ref());
+            let (title, detail) = words(status.as_ref(), false);
             // Единственный однозначный переход — «подтверждён → упал»: выбранные
             // приложения (а в охвате «весь компьютер» — вся машина) только что
             // остались без сети, и сказать об этом больше нечему: окно спрятано,
