@@ -807,6 +807,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-adapters"
+version = "0.1.0"
+
+[[package]]
 name = "core-apps"
 version = "0.1.0"
 dependencies = [
@@ -887,6 +891,13 @@ dependencies = [
  "core-graphics",
  "foreign-types",
  "libc",
+]
+
+[[package]]
+name = "core-tunnel-settings"
+version = "0.1.0"
+dependencies = [
+ "core-ipc",
 ]
 
 [[package]]
@@ -3853,9 +3864,11 @@ dependencies = [
  "async-channel",
  "base64 0.22.1",
  "chrono",
+ "core-adapters",
  "core-apps",
  "core-config",
  "core-ipc",
+ "core-tunnel-settings",
  "embed-resource",
  "gpui",
  "gpui_platform",

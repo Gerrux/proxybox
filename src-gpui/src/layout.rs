@@ -316,6 +316,11 @@ impl Shell {
         let key = e.keystroke.key.as_str();
         let mods = &e.keystroke.modifiers;
         let esc = key == "escape";
+        #[cfg(windows)]
+        if esc && !self.overlay_focus.shown && self.cancel_network_change(cx) {
+            cx.stop_propagation();
+            return;
+        }
         let wide =
             self.width >= 1100. && matches!(self.tab, Tab::Profiles | Tab::Apps | Tab::Journal);
         let handled = if key == "tab" || (self.scope_menu.is_some() && matches!(key, "up" | "down"))
@@ -644,6 +649,10 @@ impl Render for Shell {
                             })),
                     ),
             );
+        }
+        #[cfg(windows)]
+        if let Some(warning) = self.network_warning(cx) {
+            root = root.child(warning);
         }
         let rtl = self.status.as_ref().is_some_and(|s| s.lang == Lang::Fa);
         root = root.child(

@@ -17,6 +17,10 @@ mod input;
 mod journal;
 mod layout;
 mod map;
+#[cfg(windows)]
+mod network;
+#[cfg(windows)]
+mod network_controls;
 mod profiles;
 mod selection;
 mod settings;
@@ -71,6 +75,8 @@ struct Shell {
     trouble: Option<layout::Trouble>,
     trouble_session: u64,
     hidden: bool,
+    #[cfg(windows)]
+    network: network::Warnings,
     tray: Option<tray::Tray>,
     events: async_channel::Sender<tray::Event>,
     profiles: profiles::State,
@@ -165,6 +171,8 @@ impl Shell {
             trouble: None,
             trouble_session: 0,
             hidden: false,
+            #[cfg(windows)]
+            network: Default::default(),
             tray: if demo || flyout {
                 None
             } else {
@@ -221,6 +229,10 @@ impl Shell {
         .detach();
         if !demo {
             s.refresh(cx);
+            #[cfg(windows)]
+            if !flyout {
+                s.check_network(cx);
+            }
             cx.spawn(async move |this, cx| {
                 let mut last_apps = Instant::now();
                 let mut last_status = Instant::now();

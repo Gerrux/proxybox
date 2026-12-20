@@ -79,6 +79,10 @@ impl Shell {
                     st.retry_in = Some(4);
                     st.scope = Scope::All
                 }
+                #[cfg(windows)]
+                "--network-warnings" => {
+                    self.network = network::Warnings::demo();
+                }
                 "--first-run" => {
                     st = Status::default();
                     self.prefs.remove("pg.welcome");

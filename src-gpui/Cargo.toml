@@ -28,8 +28,10 @@ async-channel="2"
 raw-window-handle="0.6"
 
 [target.'cfg(windows)'.dependencies]
+core-adapters = { path = "../crates/core-adapters" }
+core-tunnel-settings = { path = "../crates/core-tunnel-settings" }
 tray-icon = {version="0.21",default-features=false}
-windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_System_Threading","Win32_Security","Win32_Graphics_Gdi","Win32_UI_Shell"]}
+windows-sys = {version="0.61",features=["Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_System_Threading","Win32_Security","Win32_Graphics_Gdi","Win32_UI_Shell","Win32_Networking_WinInet","Win32_System_Registry","Win32_System_SystemInformation"]}
 
 [profile.dev]
 debug = 0
