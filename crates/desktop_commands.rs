@@ -226,7 +226,7 @@ pub(super) fn open_browser(
     let icon = if open {
         None
     } else {
-        prepare_browser_icon(&data, &color, window_icon, imported_ico)
+        prepare_browser_icon(&data, &color, window_icon, browser_icon_shape(&engine), imported_ico)
     };
     let mut child = command.spawn().map_err(|e| format!("{path}: {e}"))?;
     #[cfg(windows)]
@@ -394,6 +394,16 @@ pub(super) fn browser_glyph(window_icon: core_ipc::BrowserWindowIcon) -> Option<
         BrowserWindowIcon::Crosshair => Some(BrowserGlyph::Crosshair),
         BrowserWindowIcon::Chart => Some(BrowserGlyph::Chart),
         BrowserWindowIcon::Terminal => Some(BrowserGlyph::Terminal),
+        BrowserWindowIcon::ArrowUpRight => Some(BrowserGlyph::ArrowUpRight),
+        preset => BrowserGlyph::preset(preset.as_str()),
+    }
+}
+
+pub(super) fn browser_icon_shape(engine: &str) -> core_apps::BrowserIconShape {
+    match engine {
+        "helium" => core_apps::BrowserIconShape::Helium,
+        "firefox" => core_apps::BrowserIconShape::Firefox,
+        _ => core_apps::BrowserIconShape::Chromium,
     }
 }
 
@@ -404,6 +414,7 @@ fn prepare_browser_icon(
     data: &Path,
     color: &str,
     window_icon: core_ipc::BrowserWindowIcon,
+    shape: core_apps::BrowserIconShape,
     imported_ico: Option<Vec<u8>>,
 ) -> Option<PathBuf> {
     let (name, bytes) = if let Some(bytes) = imported_ico {
@@ -412,9 +423,14 @@ fn prepare_browser_icon(
         (format!("profile-custom-{revision:016x}.ico"), bytes)
     } else {
         let rgb = profile_rgb(color)?;
+        let prefix = match shape {
+            core_apps::BrowserIconShape::Helium => "profile-star-helium",
+            core_apps::BrowserIconShape::Chromium => "profile-circle-chromium",
+            core_apps::BrowserIconShape::Firefox => "profile-flame-firefox",
+        };
         (
-            format!("profile-glass-{}-{}.ico", window_icon.as_str(), color.trim_start_matches('#')),
-            core_apps::icon_bytes(rgb, browser_glyph(window_icon)),
+            format!("{prefix}-{}-{}.ico", window_icon.as_str(), color.trim_start_matches('#')),
+            core_apps::icon_bytes(rgb, browser_glyph(window_icon), shape),
         )
     };
     let icon = data.join(name);

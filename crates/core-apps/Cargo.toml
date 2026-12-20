@@ -5,6 +5,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+resvg = { version = "0.49", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 

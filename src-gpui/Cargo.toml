@@ -22,6 +22,7 @@ qrcode = {version="0.14",default-features=false}
 url = "2"
 percent-encoding = "2"
 regex = "1"
+rand = "0.9"
 ureq = {version="3",features=["json"]}
 unicode-segmentation="1"
 async-channel="2"

@@ -1595,22 +1595,119 @@ impl LucideGlyph {
     }
 }
 
-/// Символы для списка профилей и панели задач. Номера соответствуют рисункам
-/// выше. Автоматический выбор использует исходные шесть символов.
-#[derive(Clone, Copy)]
+mod browser_lucide;
+
+/// Символы для списка профилей и панели задач.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum BrowserGlyph {
-    Window = 0,
-    Crosshair = 1,
-    Chart = 2,
-    Terminal = 3,
-    Compass = 4,
-    Pencil = 6,
-    Rocket = 7,
-    Sparkles = 8,
+    Window,
+    Crosshair,
+    Chart,
+    Terminal,
+    Compass,
+    ArrowUpRight,
+    Pencil,
+    Rocket,
+    Sparkles,
+    Svg(&'static str),
+}
+
+impl BrowserGlyph {
+    pub fn preset(name: &str) -> Option<Self> {
+        browser_lucide::asset(name).map(Self::Svg)
+    }
+
+    fn outline(self) -> Option<&'static LucideGlyph> {
+        let index = match self {
+            Self::Window => 0,
+            Self::Crosshair => 1,
+            Self::Chart => 2,
+            Self::Terminal => 3,
+            Self::Compass => 4,
+            Self::ArrowUpRight => 5,
+            Self::Pencil => 6,
+            Self::Rocket => 7,
+            Self::Sparkles => 8,
+            Self::Svg(_) => return None,
+        };
+        Some(&LUCIDE_GLYPHS[index])
+    }
+
+    /// Контур для выбора символа. Геометрия общая с превью и файлом ICO.
+    pub fn outline_svg(self) -> std::borrow::Cow<'static, str> {
+        use std::fmt::Write;
+
+        if let Self::Svg(source) = self {
+            return source.into();
+        }
+        let glyph = self.outline().expect("У исходного символа есть контур");
+        let mut svg = String::from(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="black" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">"#,
+        );
+        if glyph.ring {
+            svg.push_str(r#"<circle cx="12" cy="12" r="10"/>"#);
+        }
+        if let Some([left, top, right, bottom]) = glyph.frame {
+            let (width, height) = (right - left, bottom - top);
+            let _ = write!(
+                svg,
+                r#"<rect x="{left}" y="{top}" width="{width}" height="{height}" rx="2"/>"#,
+            );
+        }
+        for &[x1, y1, x2, y2] in glyph.lines {
+            let _ = write!(svg, r#"<path d="M{x1} {y1}L{x2} {y2}"/>"#);
+        }
+        svg.push_str("</g></svg>");
+        svg.into()
+    }
+
+    /// Символ старых профилей, в которых хранился только цвет.
+    pub fn for_color((r, g, b): (u8, u8, u8)) -> Self {
+        let index = (usize::from(r) * 3 + usize::from(g) * 5 + usize::from(b) * 7) % 6;
+        [
+            Self::Window,
+            Self::Crosshair,
+            Self::Chart,
+            Self::Terminal,
+            Self::Compass,
+            Self::ArrowUpRight,
+        ][index]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BrowserIconShape {
+    Chromium,
+    Helium,
+    Firefox,
+}
+
+impl BrowserIconShape {
+    fn outline(self) -> &'static str {
+        match self {
+            Self::Chromium => r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+                <circle cx="12" cy="12" r="11.25"/>
+            </svg>"#,
+            Self::Helium => r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+                <path d="M12 .6
+                    C16 0.6 13.48 5.23 15.3 6.28 C17.12 7.33 19.87 2.84 21.87 6.3 C23.87 9.76 18.6 9.9 18.6 12
+                    C18.6 14.1 23.87 14.24 21.87 17.7 C19.87 21.16 17.12 16.67 15.3 17.72 C13.48 18.77 16 23.4 12 23.4
+                    C8 23.4 10.52 18.77 8.7 17.72 C6.88 16.67 4.13 21.16 2.13 17.7 C0.13 14.24 5.4 14.1 5.4 12
+                    C5.4 9.9 0.13 9.76 2.13 6.3 C4.13 2.84 6.88 7.33 8.7 6.28 C10.52 5.23 8 0.6 12 0.6Z"/>
+            </svg>"#,
+            Self::Firefox => r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+                <path d="M13.2 1.5 C14.4 1.35 13.6 3.05 14.5 4.65
+                    C15.45 6.34 17.65 7.6 19.15 9.2 C20.85 11 22.2 13.05 22.2 15.7
+                    C22.2 20.1 17.7 22.9 12 22.9 C6.3 22.9 2 20 2 15.7
+                    C2 12.65 3.5 10.4 5.5 8.55 C6.4 7.72 6.95 8 6.9 9.08
+                    C6.84 10.3 7 11.3 7.95 11.55 C8.65 11.73 8.4 10.7 8.55 9.5
+                    C8.9 6.5 10.35 3.5 12.15 2.1 C12.54 1.8 12.85 1.55 13.2 1.5Z"/>
+            </svg>"#,
+        }
+    }
 }
 
 /// Свет проходит через цветную основу и два перекрывающихся слоя.
-/// Вырезы между лепестками рассчитаны на размер 16×16.
 struct ProfileGlass {
     tint: [f32; 3],
     ink: [f32; 3],
@@ -1624,43 +1721,104 @@ impl ProfileGlass {
         }
     }
 
-    fn sample(&self, x: f32, y: f32) -> Option<([f32; 3], f32)> {
-        let (dx, dy) = (x - 0.5, y - 0.5);
-        let radius_squared = dx * dx + dy * dy;
-        if radius_squared > 0.476_f32.powi(2) {
-            return None;
-        }
-        let phase = (dy.atan2(dx) + std::f32::consts::FRAC_PI_2) * 5.;
-        let radius = 0.417 + 0.055 * phase.cos();
-        if radius_squared > radius * radius {
-            return None;
-        }
+    fn sample(&self, x: f32, y: f32, shape: BrowserIconShape) -> ([f32; 3], f32) {
+        if shape == BrowserIconShape::Chromium {
+            use std::f32::consts::{FRAC_PI_2, TAU};
 
+            let (dx, dy) = (x - 0.5, y - 0.5);
+            let angle = dy.atan2(dx) + FRAC_PI_2;
+            let phase = angle.rem_euclid(TAU) / (TAU / 3.);
+            let boundary = phase.round();
+            let distance = phase - boundary;
+            let starts = [0.12, 0.21, 0.30];
+            let sector = boundary as usize % starts.len();
+            let before = starts[(sector + 2) % starts.len()] + 0.24;
+            let after = starts[sector];
+            let mix = (0.5 + distance / 0.24).clamp(0., 1.);
+            let ease = mix * mix * (3. - 2. * mix);
+            let light = before + (after - before) * ease + 0.24 * distance;
+            let radius_fade = ((dx * dx + dy * dy) / 0.018).min(1.);
+            let light = 0.33 + (light - 0.33) * radius_fade;
+            return (
+                self.tint.map(|channel| channel + (255. - channel) * light),
+                0.94,
+            );
+        }
         let depth = x * 0.28 + y * 0.72;
         let glow = (1. - 5. * (x - 0.28).powi(2) - 8. * (y - 0.16).powi(2)).max(0.);
         // Разный радиус двух слоёв даёт широкую полосу цвета и тонкий блик на стыке.
         let fold = 0.49 + 0.70 * (x - 0.26).powi(2) - 0.12 * x;
         let below_fold = ((y - fold) * 9. + 0.5).clamp(0., 1.);
         let seam = (1. - 39. * (y - fold).abs()).max(0.);
-        let rim = (1. - (radius - radius_squared.sqrt()) * 40.).max(0.);
-        let light = (0.58 - 0.39 * depth - 0.15 * below_fold
-            + 0.25 * glow
-            + 0.17 * seam
-            + rim * (0.24 - depth * 0.12))
+        let light = (0.60 - 0.39 * depth - 0.15 * below_fold + 0.25 * glow + 0.17 * seam)
             .clamp(0., 0.95);
         let color = self.tint.map(|channel| channel + (255. - channel) * light);
-        Some((color, 0.91 - glow * 0.12 + rim * 0.065))
+        (color, 0.94 - glow * 0.12)
     }
 }
 
+fn svg_icon_mask(
+    source: &str,
+    size: usize,
+    width: f32,
+    center_y: f32,
+) -> Option<resvg::tiny_skia::Pixmap> {
+    use resvg::{tiny_skia, usvg};
+
+    let tree = usvg::Tree::from_str(source, &usvg::Options::default()).ok()?;
+    let side = (size * 2) as u32;
+    let mut mask = tiny_skia::Pixmap::new(side, side)?;
+    let side = side as f32;
+    let scale = side * width / tree.size().width();
+    let x = side * (0.5 - width / 2.);
+    let y = side * (center_y - width / 2.);
+    let transform = tiny_skia::Transform::from_row(scale, 0., 0., scale, x, y);
+    resvg::render(&tree, transform, &mut mask.as_mut());
+    Some(mask)
+}
+
+fn mask_coverage(mask: &resvg::tiny_skia::Pixmap, x: f32, y: f32) -> f32 {
+    let side = mask.width() as f32;
+    mask.pixel((x * side) as u32, (y * side) as u32)
+        .map_or(0., |pixel| f32::from(pixel.alpha()) / 255.)
+}
+
 /// Рисунок профиля для редактора, списка и Windows ICO в обычном RGBA.
-pub fn browser_icon_rgba((r, g, b): (u8, u8, u8), glyph: Option<BrowserGlyph>, size: usize) -> Vec<u8> {
+pub fn browser_icon_rgba(
+    (r, g, b): (u8, u8, u8),
+    glyph: Option<BrowserGlyph>,
+    shape: BrowserIconShape,
+    size: usize,
+) -> Vec<u8> {
+    if size == 0 {
+        return Vec::new();
+    }
+    let backdrop = svg_icon_mask(shape.outline(), size, 1., 0.5)
+        .expect("Контуры подложек встроены в приложение");
     let glass = ProfileGlass::new([r, g, b].map(f32::from));
-    let symbol_index = glyph.map_or_else(
-        || (usize::from(r) * 3 + usize::from(g) * 5 + usize::from(b) * 7) % 6,
-        |glyph| glyph as usize,
-    );
-    let glyph = &LUCIDE_GLYPHS[symbol_index];
+    let glyph = glyph.unwrap_or_else(|| BrowserGlyph::for_color((r, g, b)));
+    let (svg_width, stamp_scale, center_y) = match shape {
+        BrowserIconShape::Chromium => (0.64, 1.16, 0.5),
+        BrowserIconShape::Helium => (0.55, 1.35, 0.5),
+        BrowserIconShape::Firefox => (0.53, 1.40, 0.62),
+    };
+    let mask = match glyph {
+        BrowserGlyph::Svg(source) => svg_icon_mask(source, size, svg_width, center_y),
+        _ => None,
+    };
+    let outline = glyph.outline().unwrap_or(&LUCIDE_GLYPHS[0]);
+    let coverage = |x: f32, y: f32| {
+        if let Some(mask) = &mask {
+            return mask_coverage(mask, x, y);
+        }
+        let stamp_x = 0.5 + (x - 0.5) * stamp_scale;
+        let stamp_y = 0.5 + (y - center_y) * stamp_scale;
+        if outline.covers(stamp_x, stamp_y) {
+            1.
+        } else {
+            0.
+        }
+    };
 
     let mut pixels = Vec::with_capacity(size * size * 4);
     for row in 0..size {
@@ -1670,21 +1828,21 @@ pub fn browser_icon_rgba((r, g, b): (u8, u8, u8), glyph: Option<BrowserGlyph>, s
             for (dy, dx) in [(0.25, 0.25), (0.25, 0.75), (0.75, 0.25), (0.75, 0.75)] {
                 let x = (col as f32 + dx) / size as f32;
                 let y = (row as f32 + dy) / size as f32;
-                let Some((background, opacity)) = glass.sample(x, y) else {
+                let edge = mask_coverage(&backdrop, x, y);
+                if edge == 0. {
                     continue;
-                };
-                let stamp_x = 0.5 + (x - 0.5) * 1.16;
-                let stamp_y = 0.5 + (y - 0.5) * 1.16;
-                let (foreground, foreground_alpha) = if glyph.covers(stamp_x, stamp_y) {
-                    (glass.ink, 0.96)
-                } else if glyph.covers(stamp_x, stamp_y - 0.024) {
-                    ([255.; 3], 0.42)
+                }
+                let (background, opacity) = glass.sample(x, y, shape);
+                let ink = coverage(x, y);
+                let (foreground, foreground_alpha) = if ink > 0. {
+                    (glass.ink, ink * 0.96)
                 } else {
-                    ([0.; 3], 0.)
+                    ([255.; 3], coverage(x, y - 0.024 / stamp_scale) * 0.42)
                 };
                 // Сначала смешиваем и сглаживаем с учётом прозрачности,
                 // потом записываем в ICO обычный, непредумноженный BGRA.
-                let background_alpha = opacity * (1. - foreground_alpha);
+                let background_alpha = opacity * (1. - foreground_alpha) * edge;
+                let foreground_alpha = foreground_alpha * edge;
                 alpha += foreground_alpha + background_alpha;
                 for (i, total) in pixel.iter_mut().enumerate() {
                     *total +=
@@ -1704,8 +1862,8 @@ pub fn browser_icon_rgba((r, g, b): (u8, u8, u8), glyph: Option<BrowserGlyph>, s
 }
 
 /// Значок в нескольких размерах для окна и панели задач Windows.
-pub fn icon_bytes(rgb: (u8, u8, u8), glyph: Option<BrowserGlyph>) -> Vec<u8> {
-    encode_profile_ico(|size| browser_icon_rgba(rgb, glyph, size))
+pub fn icon_bytes(rgb: (u8, u8, u8), glyph: Option<BrowserGlyph>, shape: BrowserIconShape) -> Vec<u8> {
+    encode_profile_ico(|size| browser_icon_rgba(rgb, glyph, shape, size))
 }
 
 /// Собирает ICO из квадратных изображений RGBA для каждого размера Windows.
@@ -1782,7 +1940,7 @@ mod tests {
     /// длину и заявленный размер картинки.
     #[test]
     fn icon_is_a_valid_ico() {
-        let ico = icon_bytes((0x4c, 0x8d, 0xff), None);
+        let ico = icon_bytes((0x4c, 0x8d, 0xff), None, BrowserIconShape::Chromium);
         // 4 картинки: 16, 32, 48, 256
         assert_eq!(&ico[..4], &[0, 0, 1, 0], "подпись ICONDIR");
         let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
@@ -1811,38 +1969,100 @@ mod tests {
                 let index = offset + ((size - 1 - y) * size + x) * 4;
                 &ico[index..index + 4]
             };
-            let light = pixel(size / 2, size / 5);
-            let shade = pixel(size / 2, size - 1 - size / 5);
-            assert!((1..255).contains(&shade[3]) && (1..255).contains(&light[3]));
-            assert!(light[1] > shade[1] && light[3] < shade[3], "градиент виден у {size}×{size}");
-            assert_eq!(pixel(size / 8, size - 1 - size / 8)[3], 0, "край остаётся прозрачным");
-            assert!(pixel(size / 2, size / 16)[3] > 0, "верхний лепесток виден");
-            assert_eq!(pixel(size * 3 / 4, size / 6)[3], 0, "между лепестками виден вырез");
+            assert!(pixel(size / 2, size / 5)[3] > 0, "круг виден у {size}×{size}");
             assert_eq!(pixel(0, 0), [0; 4], "прозрачный угол у {size}×{size}");
             assert_ne!(ico[offset + size * size * 4] & 0x80, 0, "угол отражён в маске");
         }
-        assert_ne!(ico, icon_bytes((0x2e, 0xb8, 0x72), None), "цвет доезжает до пикселей");
-        let explicit_icons: std::collections::BTreeSet<_> = [
+        assert_ne!(
+            ico,
+            icon_bytes((0x2e, 0xb8, 0x72), None, BrowserIconShape::Chromium),
+            "цвет доезжает до пикселей",
+        );
+        let glyphs = [
             BrowserGlyph::Compass, BrowserGlyph::Pencil, BrowserGlyph::Rocket, BrowserGlyph::Sparkles,
             BrowserGlyph::Window, BrowserGlyph::Crosshair, BrowserGlyph::Chart, BrowserGlyph::Terminal,
-        ].map(|glyph| browser_icon_rgba((0x4c, 0x8d, 0xff), Some(glyph), 32))
-            .into_iter().collect();
-        assert_eq!(explicit_icons.len(), 8, "каждый рисунок отличим в панели задач");
+            BrowserGlyph::ArrowUpRight,
+        ];
+        let explicit_icons: std::collections::BTreeSet<_> = glyphs
+            .iter()
+            .map(|&glyph| browser_icon_rgba((0x4c, 0x8d, 0xff), Some(glyph), BrowserIconShape::Chromium, 32))
+            .collect();
+        assert_eq!(explicit_icons.len(), glyphs.len(), "каждый рисунок отличим в панели задач");
+    }
+
+    #[test]
+    fn helium_silhouette_retains_six_separate_rays_at_16_pixels() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+
+        let size = 16;
+        let pixels = browser_icon_rgba((0x4c, 0x8d, 0xff), None, BrowserIconShape::Helium, size);
+        let alpha_at = |angle: f32| {
+            let x = ((0.5 + 0.40 * angle.cos()) * size as f32) as usize;
+            let y = ((0.5 + 0.40 * angle.sin()) * size as f32) as usize;
+            pixels[(y * size + x) * 4 + 3]
+        };
+        for ray in 0..6 {
+            let angle = ray as f32 * PI / 3. - FRAC_PI_2;
+            assert!(alpha_at(angle) > 128, "луч {ray}");
+            assert_eq!(alpha_at(angle + PI / 6.), 0, "выемка после луча {ray}");
+        }
+    }
+
+    #[test]
+    fn chromium_circle_has_three_gradient_sectors() {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+
+        let size = 64;
+        let pixels = browser_icon_rgba((0x4c, 0x8d, 0xff), None, BrowserIconShape::Chromium, size);
+        let shade_at = |phase: f32| {
+            let angle = phase * TAU / 3. - FRAC_PI_2;
+            let x = ((0.5 + 0.40 * angle.cos()) * size as f32) as usize;
+            let y = ((0.5 + 0.40 * angle.sin()) * size as f32) as usize;
+            let offset = (y * size + x) * 4;
+            assert!(pixels[offset + 3] > 220, "круг непрерывен");
+            pixels[offset]
+        };
+        for sector in [0., 1., 2.] {
+            assert!(shade_at(sector + 0.76) > shade_at(sector + 0.24) + 15);
+            assert!(shade_at(sector - 0.03).abs_diff(shade_at(sector + 0.03)) < 32);
+        }
+        assert!(shade_at(0.5) < shade_at(1.5));
+        assert!(shade_at(1.5) < shade_at(2.5));
+    }
+
+    #[test]
+    fn firefox_flame_has_a_narrow_asymmetric_tip_and_a_wide_base() {
+        let size = 32;
+        let pixels = browser_icon_rgba((0xe9, 0x85, 0x4b), None, BrowserIconShape::Firefox, size);
+        let alpha = |x: usize, y: usize| pixels[(y * size + x) * 4 + 3];
+        assert!(alpha(16, 27) > 220);
+        assert!(alpha(6, 21) > 220 && alpha(26, 21) > 220);
+        assert!(alpha(17, 5) > 128);
+        assert_eq!(alpha(8, 5), 0);
+        assert_eq!(alpha(26, 5), 0);
     }
 
     #[test]
     fn taskbar_ico_matches_profile_preview_pixels() {
         let color = (0xe9, 0x85, 0x4b);
-        let glyph = Some(BrowserGlyph::Rocket);
-        let ico = icon_bytes(color, glyph);
-        let preview = browser_icon_rgba(color, glyph, 32);
-        let offset = u32::from_le_bytes(ico[34..38].try_into().unwrap()) as usize + 40;
-        let dib = &ico[offset..offset + 32 * 32 * 4];
-        let rgba: Vec<_> = dib.chunks_exact(32 * 4).rev()
-            .flat_map(|row| row.chunks_exact(4))
-            .flat_map(|px| [px[2], px[1], px[0], px[3]])
-            .collect();
-        assert_eq!(rgba, preview);
+        for (glyph, shape) in [
+            (Some(BrowserGlyph::Rocket), BrowserIconShape::Chromium),
+            (BrowserGlyph::preset("orbit"), BrowserIconShape::Helium),
+            (BrowserGlyph::preset("flame"), BrowserIconShape::Firefox),
+        ] {
+            assert!(glyph.is_some());
+            let ico = icon_bytes(color, glyph, shape);
+            let preview = browser_icon_rgba(color, glyph, shape, 32);
+            let offset = u32::from_le_bytes(ico[34..38].try_into().unwrap()) as usize + 40;
+            let dib = &ico[offset..offset + 32 * 32 * 4];
+            let rgba: Vec<_> = dib
+                .chunks_exact(32 * 4)
+                .rev()
+                .flat_map(|row| row.chunks_exact(4))
+                .flat_map(|px| [px[2], px[1], px[0], px[3]])
+                .collect();
+            assert_eq!(rgba, preview);
+        }
     }
 
     /// Идентификатор задачи обязан влезать в предел шелла и быть без

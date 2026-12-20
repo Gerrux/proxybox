@@ -69,6 +69,7 @@ fn zone(code: &str) -> &'static str {
 
 use crate::browser_icon;
 use core_ipc::{BrowserWindowIcon, Engine};
+use rand::seq::IteratorRandom;
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 use crate::helium::{self, Progress};
@@ -85,9 +86,57 @@ enum HeliumState {
     Failed(String),
 }
 
+const ICON_POOL: &[(BrowserWindowIcon, &str)] = &[
+    (BrowserWindowIcon::Window, "browserIconWindow"),
+    (BrowserWindowIcon::Crosshair, "browserIconCrosshair"),
+    (BrowserWindowIcon::Chart, "browserIconChart"),
+    (BrowserWindowIcon::Terminal, "browserIconTerminal"),
+    (BrowserWindowIcon::Compass, "browserIconCompass"),
+    (BrowserWindowIcon::Pencil, "browserIconPencil"),
+    (BrowserWindowIcon::Rocket, "browserIconRocket"),
+    (BrowserWindowIcon::Sparkles, "browserIconSparkles"),
+    (BrowserWindowIcon::ArrowUpRight, "browserIconArrow"),
+    (BrowserWindowIcon::Atom, "browserIconAtom"),
+    (BrowserWindowIcon::Orbit, "browserIconOrbit"),
+    (BrowserWindowIcon::Telescope, "browserIconTelescope"),
+    (BrowserWindowIcon::FlaskConical, "browserIconFlaskConical"),
+    (BrowserWindowIcon::Wind, "browserIconWind"),
+    (BrowserWindowIcon::Zap, "browserIconZap"),
+    (BrowserWindowIcon::PanelsTopLeft, "browserIconPanelsTopLeft"),
+    (BrowserWindowIcon::Box, "browserIconBox"),
+    (BrowserWindowIcon::Layers, "browserIconLayers"),
+    (BrowserWindowIcon::Grid2x2, "browserIconGrid2x2"),
+    (BrowserWindowIcon::CodeXml, "browserIconCodeXml"),
+    (BrowserWindowIcon::Cpu, "browserIconCpu"),
+    (BrowserWindowIcon::Flame, "browserIconFlame"),
+    (BrowserWindowIcon::Shield, "browserIconShield"),
+    (BrowserWindowIcon::LockKeyhole, "browserIconLockKeyhole"),
+    (BrowserWindowIcon::Fingerprint, "browserIconFingerprint"),
+    (BrowserWindowIcon::Globe, "browserIconGlobe"),
+    (BrowserWindowIcon::Mountain, "browserIconMountain"),
+    (BrowserWindowIcon::Leaf, "browserIconLeaf"),
+    (BrowserWindowIcon::Moon, "browserIconMoon"),
+    (BrowserWindowIcon::Sun, "browserIconSun"),
+    (BrowserWindowIcon::Cloud, "browserIconCloud"),
+    (BrowserWindowIcon::Waves, "browserIconWaves"),
+    (BrowserWindowIcon::Feather, "browserIconFeather"),
+    (BrowserWindowIcon::Star, "browserIconStar"),
+    (BrowserWindowIcon::Diamond, "browserIconDiamond"),
+    (BrowserWindowIcon::Hexagon, "browserIconHexagon"),
+];
+
 const ICON_COLORS: &[u32] = &[
     0x4c8dff, 0x8469ec, 0xd76abc, 0xe76972, 0xe9854b, 0xe2b947, 0x4ab38b, 0x5cb7c8,
 ];
+
+fn starter_icons(engine: Engine) -> [BrowserWindowIcon; 6] {
+    use BrowserWindowIcon::*;
+    match engine {
+        Engine::Helium => [Sparkles, Orbit, Atom, Rocket, FlaskConical, Wind],
+        Engine::Chromium => [Window, Terminal, Grid2x2, Layers, CodeXml, Cpu],
+        Engine::Firefox => [Flame, Shield, Fingerprint, Compass, Globe, LockKeyhole],
+    }
+}
 
 use std::collections::BTreeSet;
 
@@ -110,6 +159,8 @@ pub(super) struct State {
     #[cfg(all(windows, target_arch = "x86_64"))]
     helium_queue: BTreeSet<String>,
     advanced: bool,
+    icon_picker_open: bool,
+    icon_picker_button: Option<FocusHandle>,
     importing_icon: bool,
     icon_import_failed: bool,
     form_scroll: ScrollHandle,
@@ -216,23 +267,68 @@ fn color(profile: &BrowserProfile) -> u32 {
         .unwrap_or_else(|| oklch(0.7, 0.2, (hue(profile) + 40) % 360))
 }
 
+fn displayed_symbol(profile: &BrowserProfile) -> BrowserWindowIcon {
+    if profile.window_icon != BrowserWindowIcon::Lucide {
+        return profile.window_icon;
+    }
+    let [_, r, g, b] = color(profile).to_be_bytes();
+    let glyph = core_apps::BrowserGlyph::for_color((r, g, b));
+    ICON_POOL
+        .iter()
+        .find_map(|&(symbol, _)| {
+            (desktop_commands::browser_glyph(symbol) == Some(glyph)).then_some(symbol)
+        })
+        .expect("В пуле есть исходные символы")
+}
+
+fn set_icon_color(profile: &mut BrowserProfile, rgb: u32) {
+    // У старых профилей символ зависел от цвета. Закрепляем его перед перекраской.
+    profile.window_icon = displayed_symbol(profile);
+    profile.icon_color = Some(rgb);
+}
+
+fn randomize_color(profile: &mut BrowserProfile) {
+    let current = color(profile);
+    let rgb = ICON_COLORS
+        .iter()
+        .copied()
+        .filter(|&candidate| candidate != current)
+        .choose(&mut rand::rng())
+        .expect("В палитре больше одного цвета");
+    set_icon_color(profile, rgb);
+}
+
+fn randomize_icon(profile: &mut BrowserProfile, current: Option<BrowserWindowIcon>) {
+    profile.window_icon = starter_icons(profile.engine)
+        .into_iter()
+        .filter(|&candidate| Some(candidate) != current)
+        .choose(&mut rand::rng())
+        .expect("В пуле больше одной иконки");
+    profile.custom_icon = None;
+    randomize_color(profile);
+}
+
 fn avatar(profile: &BrowserProfile, size: f32) -> Div {
     use std::{cell::RefCell, collections::VecDeque, sync::Arc};
+    type BitmapKey = (u32, BrowserWindowIcon, core_apps::BrowserIconShape);
     thread_local! {
-        static BITMAPS: RefCell<VecDeque<(u32, BrowserWindowIcon, Option<String>, Arc<RenderImage>)>> = const { RefCell::new(VecDeque::new()) };
+        static BITMAPS: RefCell<VecDeque<(BitmapKey, Option<String>, Arc<RenderImage>)>> = const { RefCell::new(VecDeque::new()) };
     }
     let color = color(profile);
     let symbol = profile.window_icon;
+    let shape = desktop_commands::browser_icon_shape(engine(profile.engine));
+    let key = (color, symbol, shape);
     let imported = profile
         .custom_icon
         .as_deref()
         .filter(|value| value.len() <= browser_icon::MAX_STORED);
     let bitmap = BITMAPS.with_borrow_mut(|cache| {
-        if let Some(i) = cache.iter().position(|(rgb, icon, saved, _)| {
-            (*rgb, *icon, saved.as_deref()) == (color, symbol, imported)
-        }) {
+        if let Some(i) = cache
+            .iter()
+            .position(|(cached, saved, _)| (*cached, saved.as_deref()) == (key, imported))
+        {
             let item = cache.remove(i).unwrap();
-            let result = item.3.clone();
+            let result = item.2.clone();
             cache.push_back(item);
             return Some(result);
         }
@@ -241,7 +337,12 @@ fn avatar(profile: &BrowserProfile, size: f32) -> Div {
             .and_then(browser_icon::stored)
             .map(image::RgbaImage::into_raw)
             .unwrap_or_else(|| {
-                core_apps::browser_icon_rgba((r, g, b), desktop_commands::browser_glyph(symbol), 64)
+                core_apps::browser_icon_rgba(
+                    (r, g, b),
+                    desktop_commands::browser_glyph(symbol),
+                    shape,
+                    64,
+                )
             });
         // GPUI принимает BGRA напрямую. При смене иконки не нужно заново кодировать PNG.
         for pixel in pixels.chunks_exact_mut(4) {
@@ -252,7 +353,7 @@ fn avatar(profile: &BrowserProfile, size: f32) -> Div {
         if cache.len() >= 128 {
             cache.pop_front();
         }
-        cache.push_back((color, symbol, imported.map(str::to_owned), source.clone()));
+        cache.push_back((key, imported.map(str::to_owned), source.clone()));
         Some(source)
     });
     div()
@@ -462,6 +563,8 @@ impl Shell {
         self.browsers.editing_generation = self.browsers.editing_generation.wrapping_add(1);
         self.browsers.editing = editing;
         self.browsers.advanced = false;
+        self.browsers.icon_picker_open = false;
+        self.browsers.icon_picker_button = Some(cx.focus_handle().tab_index(0));
         self.browsers.importing_icon = false;
         self.browsers.icon_import_failed = false;
         self.browsers.form_scroll = ScrollHandle::new();
@@ -673,17 +776,14 @@ impl Shell {
             .child(icon("plus", 14., self.p.on_accent))
             .child(self.t("browserNew"))
             .on_click(cx.listener(|s, _, win, cx| {
-                s.browser_editor(
-                    BrowserProfile {
-                        engine: new_engine(),
-                        lang: "auto".into(),
-                        timezone: "auto".into(),
-                        ..Default::default()
-                    },
-                    false,
-                    win,
-                    cx,
-                )
+                let mut draft = BrowserProfile {
+                    engine: new_engine(),
+                    lang: "auto".into(),
+                    timezone: "auto".into(),
+                    ..Default::default()
+                };
+                randomize_icon(&mut draft, None);
+                s.browser_editor(draft, false, win, cx);
             }))
     }
     pub(super) fn browsers(&mut self, _win: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -1618,6 +1718,7 @@ impl Shell {
                     match result {
                         Ok(Some(png)) => {
                             draft.custom_icon = Some(png);
+                            s.browsers.icon_picker_open = false;
                         }
                         Ok(None) => {}
                         Err(()) => s.browsers.icon_import_failed = true,
@@ -1629,32 +1730,223 @@ impl Shell {
         .detach();
     }
 
+    fn close_browser_icon_picker(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        self.browsers.icon_picker_open = false;
+        if let Some(button) = self.browsers.icon_picker_button.as_ref() {
+            button.focus(win, cx);
+        }
+        cx.notify();
+    }
+
+    fn browser_icon_picker(
+        &mut self,
+        profile: &BrowserProfile,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = self.p;
+        let busy = self.browsers.importing_icon;
+        let current = profile
+            .custom_icon
+            .is_none()
+            .then(|| displayed_symbol(profile));
+        let suggested = starter_icons(profile.engine);
+        let query = self.value("browser-icon-search", cx).trim().to_lowercase();
+        let catalog: Vec<_> = ICON_POOL
+            .iter()
+            .copied()
+            .filter(|&(symbol, label)| {
+                if query.is_empty() {
+                    !suggested.contains(&symbol)
+                } else {
+                    self.t(label).to_lowercase().contains(&query)
+                        || symbol.as_str().replace('_', " ").contains(&query)
+                }
+            })
+            .map(|(symbol, _)| symbol)
+            .collect();
+        let mut groups = Vec::with_capacity(2);
+        if query.is_empty() {
+            groups.push((
+                Some(profile.engine),
+                self.tr("browserIconSuggested", &[&engine_name(profile.engine)]),
+                suggested.as_slice(),
+            ));
+        }
+        groups.push((
+            None,
+            if query.is_empty() {
+                self.t("browserIconOther")
+            } else {
+                String::new()
+            },
+            catalog.as_slice(),
+        ));
+        let mut list = col().gap(px(12.));
+        let wide = self.width >= 520.;
+        for (engine, label, symbols) in groups {
+            let columns = if wide {
+                6
+            } else if engine.is_some() {
+                3
+            } else {
+                4
+            };
+            let mut group = col().gap(px(6.)).when(!label.is_empty(), |d| {
+                d.child(
+                    row()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .when_some(engine, |d, e| d.child(engine_icon(e, 16.)))
+                        .child(label),
+                )
+            });
+            for chunk in symbols.chunks(columns) {
+                let mut cards = row().gap(px(6.)).items_stretch();
+                for &symbol in chunk {
+                    let label = ICON_POOL
+                        .iter()
+                        .find_map(|&(candidate, label)| (candidate == symbol).then_some(label))
+                        .expect("У символа из пула есть название");
+                    let glyph = desktop_commands::browser_glyph(symbol)
+                        .expect("У символа из пула есть контур");
+                    let outline = glyph.outline_svg();
+                    let selected = current == Some(symbol);
+                    cards = cards.child(
+                        col()
+                            .id(format!("browser-icon-option-{}", symbol.as_str()))
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.))
+                            .py(px(6.))
+                            .px(px(3.))
+                            .rounded(px(5.))
+                            .bg(if selected { p.control } else { p.tile })
+                            .border_1()
+                            .border_color(if selected { p.accent } else { p.edge })
+                            .text_size(px(11.))
+                            .text_center()
+                            .child(
+                                svg()
+                                    .data(outline.as_bytes())
+                                    .size(px(22.))
+                                    .text_color(if selected { p.accent } else { p.ink }),
+                            )
+                            .tooltip(tip(self.t(label)))
+                            .child(div().w_full().truncate().child(self.t(label)))
+                            .when(!busy, |d| {
+                                d.tab_index(0)
+                                    .cursor_pointer()
+                                    .focus_visible(move |d| d.border_color(p.accent))
+                                    .hover(move |d| d.bg(p.hover))
+                                    .on_click(cx.listener(move |s, _, win, cx| {
+                                        if let Some(draft) = s.browsers.draft.as_mut() {
+                                            draft.window_icon = symbol;
+                                            draft.custom_icon = None;
+                                        }
+                                        s.browsers.icon_import_failed = false;
+                                        s.close_browser_icon_picker(win, cx);
+                                    }))
+                            }),
+                    );
+                }
+                for _ in chunk.len()..columns {
+                    cards = cards.child(div().flex_1().min_w_0());
+                }
+                group = group.child(cards);
+            }
+            list = list.child(group);
+        }
+        if catalog.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(8.))
+                    .text_color(p.muted)
+                    .child(self.t("browserIconEmpty")),
+            );
+        }
+        let body = col()
+            .gap(px(12.))
+            .child(self.list_search("browser-icon-search", "browserIconSearch", cx))
+            .child(
+                div()
+                    .id("browser-icon-catalog")
+                    .h(px((self.height - 194.).clamp(90., 440.)))
+                    .overflow_y_scroll()
+                    .child(list),
+            );
+        let footer = col()
+            .gap(px(6.))
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(
+                        self.btn("browser-icon-from-file", self.t("fromFile"), false)
+                            .when(busy, |d| d.opacity(0.5).tab_stop(false))
+                            .when(!busy, |d| {
+                                d.on_click(cx.listener(|s, _, _, cx| s.pick_browser_icon_file(cx)))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child("PNG, ICO"),
+                    ),
+            )
+            .when(self.browsers.icon_import_failed, |d| {
+                d.child(
+                    div()
+                        .text_color(p.fault)
+                        .child(self.t("browserIconImportError")),
+                )
+            });
+        self.dialog(
+            self.t("browserIconPick"),
+            520.,
+            body,
+            footer,
+            cx,
+            |s, win, cx| s.close_browser_icon_picker(win, cx),
+        )
+    }
+
     fn browser_appearance(&self, profile: &BrowserProfile, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let busy = self.browsers.importing_icon;
-        let automatic =
-            profile.custom_icon.is_none() && profile.window_icon == BrowserWindowIcon::Lucide;
-
         let auto = self
             .btn("browser-icon-auto", self.t("browserIconAuto"), false)
-            .when(automatic, |d| d.border_color(p.accent).text_color(p.accent))
             .when(busy, |d| d.opacity(0.5).tab_stop(false))
             .when(!busy, |d| {
                 d.on_click(cx.listener(|s, _, _, cx| {
                     if let Some(draft) = s.browsers.draft.as_mut() {
-                        draft.window_icon = BrowserWindowIcon::Lucide;
-                        draft.custom_icon = None;
+                        let current = draft.custom_icon.is_none().then(|| displayed_symbol(draft));
+                        randomize_icon(draft, current);
                     }
+                    s.browsers.icon_picker_open = false;
                     s.browsers.icon_import_failed = false;
                     cx.notify();
                 }))
             });
         let pick = self
             .btn("browser-icon-picker", self.t("browserIconPick"), false)
-            .tooltip(tip("PNG, ICO"))
+            .child(icon("chevron", 13., p.muted))
+            .when_some(self.browsers.icon_picker_button.as_ref(), |d, button| {
+                d.track_focus(button)
+            })
             .when(busy, |d| d.opacity(0.5).tab_stop(false))
             .when(!busy, |d| {
-                d.on_click(cx.listener(|s, _, _, cx| s.pick_browser_icon_file(cx)))
+                d.on_click(cx.listener(|s, _, win, cx| {
+                    s.browsers.icon_picker_open = true;
+                    s.browsers.chooser = None;
+                    s.browsers.icon_import_failed = false;
+                    let _ = s.input("browser-icon-search", s.t("browserIconSearch"), cx);
+                    s.set_value("browser-icon-search", "", cx);
+                    s.focus_input("browser-icon-search", win, cx);
+                    cx.notify();
+                }))
             });
         let picker = row()
             .gap(px(6.))
@@ -1665,14 +1957,14 @@ impl Shell {
 
         let mut swatches = row().gap(px(5.)).flex_wrap();
         for value in std::iter::once(None).chain(ICON_COLORS.iter().copied().map(Some)) {
-            let selected = profile.icon_color == value;
+            let selected = value.is_some() && profile.icon_color == value;
             let tooltip = value.map_or_else(
-                || self.t("browserIconColorAuto"),
+                || self.t("browserIconColorRandom"),
                 |rgb| format!("#{rgb:06X}"),
             );
             let mark = match value {
                 Some(rgb) => div().size(px(16.)).rounded_full().bg(gpui::rgb(rgb)),
-                None => icon("repeat", 13., p.muted),
+                None => icon("dice", 14., p.muted),
             };
             swatches = swatches.child(
                 row()
@@ -1693,7 +1985,11 @@ impl Shell {
                     .child(mark)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(draft) = s.browsers.draft.as_mut() {
-                            draft.icon_color = value;
+                            if let Some(rgb) = value {
+                                set_icon_color(draft, rgb);
+                            } else {
+                                randomize_color(draft);
+                            }
                         }
                         cx.notify();
                     })),
@@ -2241,7 +2537,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(profile) = self.browser_profile(cx) {
-            return Some(self.browser_form(profile, cx));
+            return Some(if self.browsers.icon_picker_open {
+                self.browser_icon_picker(&profile, cx)
+            } else {
+                self.browser_form(profile, cx)
+            });
         }
         let (at, profile, live) = self.browsers.menu.clone()?;
         let p = self.p;
@@ -2352,6 +2652,13 @@ impl Shell {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.browsers.icon_picker_open {
+            if e.keystroke.key == "escape" {
+                self.close_browser_icon_picker(win, cx);
+                return true;
+            }
+            return false;
+        }
         if e.keystroke.key == "escape"
             && (self.browsers.purge_armed.take().is_some()
                 || self.browsers.chooser.take().is_some()
@@ -2494,6 +2801,72 @@ mod tests {
         assert_eq!(color(&p), color(&renamed));
         renamed.icon.clear();
         assert_ne!(color(&p), color(&renamed));
+    }
+
+    #[test]
+    fn automatic_icon_chooses_a_different_icon_and_palette_color() {
+        use super::{
+            Engine, ICON_COLORS, displayed_symbol, randomize_color, randomize_icon, starter_icons,
+        };
+
+        let mut profile = BrowserProfile {
+            custom_icon: Some("user image".into()),
+            ..Default::default()
+        };
+        for engine in [Engine::Helium, Engine::Chromium, Engine::Firefox] {
+            profile.engine = engine;
+            for _ in 0..4 {
+                let previous = (displayed_symbol(&profile), color(&profile));
+                randomize_icon(&mut profile, Some(previous.0));
+                assert_ne!(profile.window_icon, previous.0);
+                assert_ne!(color(&profile), previous.1);
+                assert!(starter_icons(engine).contains(&profile.window_icon));
+                assert!(ICON_COLORS.contains(&color(&profile)));
+                assert!(profile.custom_icon.is_none());
+            }
+        }
+
+        let (symbol, previous_color) = (profile.window_icon, color(&profile));
+        profile.custom_icon = Some("user image".into());
+        randomize_color(&mut profile);
+        assert_ne!(color(&profile), previous_color);
+        assert_eq!(profile.window_icon, symbol);
+        assert_eq!(profile.custom_icon.as_deref(), Some("user image"));
+    }
+
+    #[test]
+    fn catalog_renders_distinct_symbols_and_keeps_serialized_names() {
+        use super::{ICON_POOL, desktop_commands};
+        use std::collections::BTreeSet;
+
+        for engine in ["chromium", "helium", "firefox"] {
+            let mut previews = BTreeSet::new();
+            let shape = desktop_commands::browser_icon_shape(engine);
+            for &(symbol, _) in ICON_POOL {
+                let name = serde_json::to_string(&symbol).unwrap();
+                assert_eq!(name, format!("\"{}\"", symbol.as_str()));
+                let glyph = desktop_commands::browser_glyph(symbol).unwrap();
+                let preview =
+                    core_apps::browser_icon_rgba((0x4c, 0x8d, 0xff), Some(glyph), shape, 32);
+                assert!(previews.insert(preview), "{engine}: {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn changing_color_preserves_the_legacy_symbol() {
+        use super::{displayed_symbol, set_icon_color};
+
+        for blue in 0..6 {
+            let mut profile = BrowserProfile {
+                icon_color: Some(blue),
+                ..Default::default()
+            };
+            let symbol = displayed_symbol(&profile);
+            set_icon_color(&mut profile, 0x4c8dff);
+            assert_eq!(profile.window_icon, symbol);
+            assert_eq!(color(&profile), 0x4c8dff);
+        }
     }
 
     #[test]

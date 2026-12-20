@@ -826,6 +826,7 @@ version = "0.1.0"
 name = "core-apps"
 version = "0.1.0"
 dependencies = [
+ "resvg",
  "serde",
  "serde_json",
  "windows 0.62.2",
@@ -3947,6 +3948,7 @@ dependencies = [
  "image",
  "percent-encoding",
  "qrcode",
+ "rand 0.9.5",
  "raw-window-handle",
  "regex",
  "serde",

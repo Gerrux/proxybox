@@ -5379,7 +5379,7 @@ mod tests {
             node: "NL-01".into(),
             icon_color: Some(0x8469ec),
             custom_icon: Some("fixture-png".into()),
-            window_icon: core_ipc::BrowserWindowIcon::Terminal,
+            window_icon: core_ipc::BrowserWindowIcon::ArrowUpRight,
             ..Default::default()
         };
         s.set_browser(work.clone()).unwrap();
@@ -5408,7 +5408,7 @@ mod tests {
         assert_eq!(reloaded.len(), 1, "корзина и профили переживают перезапуск");
         assert_eq!(reloaded[0].icon_color, Some(0x8469ec));
         assert_eq!(reloaded[0].custom_icon.as_deref(), Some("fixture-png"));
-        assert_eq!(reloaded[0].window_icon, core_ipc::BrowserWindowIcon::Terminal);
+        assert_eq!(reloaded[0].window_icon, core_ipc::BrowserWindowIcon::ArrowUpRight);
     }
 
     #[test]
