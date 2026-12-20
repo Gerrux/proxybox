@@ -78,6 +78,7 @@ try {
     Copy-Item -LiteralPath "src-tauri/binaries/$binary-$Triple.exe" -Destination "$payload/$binary.exe"
   }
   Copy-Item -LiteralPath "src-tauri/binaries/LICENSE-sing-box.txt" -Destination $payload
+  Copy-Item -LiteralPath "crates/core-apps/assets/browser-icons/LICENSE-browser-icons.txt" -Destination $payload
 
   $options = @("/V3", "/WX", "/INPUTCHARSET", "UTF8", "/DVERSION=$version",
     "/DPAYLOAD=$payload", "/DOUTPUT=$package", "/DPLUGINS=$cache")

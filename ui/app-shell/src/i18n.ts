@@ -92,6 +92,7 @@ const RU = {
   browserRandomHint: "Случайная версия Chrome на этой же платформе",
   browserIcon: "Картинка профиля",
   browserIconHint: "Нажмите, чтобы перекатить картинку",
+  browserWindowIcon: "Значок окна",
   browserMismatch: (real: string) =>
     `Sec-CH-UA и navigator.platform подменяются вместе со строкой, но шрифты, отрисовка и WebGL остаются от «${real}»: сайт, который сличает их со строкой, увидит расхождение.`,
   browserUa: "user-agent — пусто, значит настоящий",
@@ -119,6 +120,10 @@ const RU = {
   browserSave: "Сохранить",
   browserCreate: "Создать",
   browserOpen: "Открыть",
+  browserStarting: "Подготовка…",
+  browserHeliumHint: "Helium загрузится при первом открытии (194 МиБ). У каждого профиля свои данные и прокси.",
+  browserHeliumError: "Не удалось подготовить Helium: {0}",
+  browserHeliumUnavailable: "Helium доступен в приложении ProxyBox для Windows x64",
   browserOpenHint: (node: string) =>
     `Открыть окно браузера через «${node}». Окно своё: ваши закладки и входы в нём не появятся, а его — сохранятся до следующего раза. Общий режим не трогается.`,
   browserEdit: (name: string) => `Изменить «${name}»`,
@@ -618,6 +623,7 @@ const EN: typeof RU = {
   browserRandomHint: "A random Chrome version on the same platform",
   browserIcon: "Profile picture",
   browserIconHint: "Click to roll a new picture",
+  browserWindowIcon: "Window icon",
   browserMismatch: (real: string) =>
     `Sec-CH-UA and navigator.platform change along with the string, but fonts, rendering and WebGL stay those of "${real}": a site that cross-checks them sees the mismatch.`,
   browserUa: "user-agent — empty means the real one",
@@ -644,6 +650,10 @@ const EN: typeof RU = {
   browserSave: "Save",
   browserCreate: "Create",
   browserOpen: "Open",
+  browserStarting: "Preparing…",
+  browserHeliumHint: "Helium downloads on first launch (194 MiB). Each profile has its own data and proxy.",
+  browserHeliumError: "Could not prepare Helium: {0}",
+  browserHeliumUnavailable: "Helium is available in the ProxyBox app for Windows x64",
   browserOpenHint: (node: string) =>
     `Open a browser window through "${node}". The window is its own: your bookmarks and logins do not appear in it, and its own are kept for next time. The general mode is untouched.`,
   browserEdit: (name: string) => `Edit "${name}"`,
@@ -1120,6 +1130,7 @@ const FA: typeof RU = {
   browserRandomHint: "نسخهٔ تصادفی کروم روی همین سکو",
   browserIcon: "تصویر پروفایل",
   browserIconHint: "برای گرداندن تصویر کلیک کنید",
+  browserWindowIcon: "نماد پنجره",
   browserMismatch: (real: string) =>
     `Sec-CH-UA و navigator.platform همراه رشته عوض می‌شوند، ولی فونت‌ها، رندر و WebGL از «${real}» می‌مانند: سایتی که آن‌ها را با رشته می‌سنجد، ناهمخوانی را می‌بیند.`,
   browserUa: "user-agent — خالی یعنی واقعی",
@@ -1147,6 +1158,10 @@ const FA: typeof RU = {
   browserSave: "ذخیره",
   browserCreate: "ساختن",
   browserOpen: "باز کردن",
+  browserStarting: "در حال آماده‌سازی…",
+  browserHeliumHint: "Helium در نخستین اجرا دانلود می‌شود (۱۹۴ مگابایت). هر نمایه داده‌ها و پراکسی خود را دارد.",
+  browserHeliumError: "آماده‌سازی Helium ممکن نشد: {0}",
+  browserHeliumUnavailable: "Helium در برنامهٔ ProxyBox برای ویندوز x64 در دسترس است",
   browserOpenHint: (node: string) =>
     `باز کردن پنجرهٔ مرورگر از راه «${node}». پنجره از آنِ خودش است: نشانک‌ها و ورودهای شما در آن پیدا نمی‌شوند و ورودهای خودش تا دفعهٔ بعد می‌مانند. حالت عمومی دست نمی‌خورد.`,
   browserEdit: (name: string) => `ویرایش «${name}»`,
@@ -1626,6 +1641,7 @@ const ZH: typeof RU = {
   browserRandomHint: "同一平台上的随机 Chrome 版本",
   browserIcon: "配置头像",
   browserIconHint: "点击可换一张图",
+  browserWindowIcon: "窗口图标",
   browserMismatch: (real: string) =>
     `Sec-CH-UA 和 navigator.platform 会随字符串一起替换，但字体、渲染和 WebGL 仍来自“${real}”：比对它们的网站会看出不一致。`,
   browserUa: "user-agent — 留空即真实值",
@@ -1653,6 +1669,10 @@ const ZH: typeof RU = {
   browserSave: "保存",
   browserCreate: "创建",
   browserOpen: "打开",
+  browserStarting: "正在准备…",
+  browserHeliumHint: "首次启动时下载 Helium（194 MiB）。每个配置都有独立的数据和代理。",
+  browserHeliumError: "无法准备 Helium：{0}",
+  browserHeliumUnavailable: "Helium 适用于 Windows x64 版 ProxyBox",
   browserOpenHint: (node: string) =>
     `通过“${node}”打开浏览器窗口。窗口是独立的：您的书签和登录不会出现在里面，而它自己的会保留到下次。通用模式不受影响。`,
   browserEdit: (name: string) => `修改“${name}”`,
@@ -2125,6 +2145,7 @@ const TR: typeof RU = {
   browserRandomHint: "Aynı platformda rastgele bir Chrome sürümü",
   browserIcon: "Profil resmi",
   browserIconHint: "Resmi yenilemek için tıklayın",
+  browserWindowIcon: "Pencere simgesi",
   browserMismatch: (real: string) =>
     `Sec-CH-UA ve navigator.platform metinle birlikte değişir, ama yazı tipleri, çizim ve WebGL «${real}» olarak kalır: bunları metinle karşılaştıran bir site uyuşmazlığı görür.`,
   browserUa: "user-agent — boş ise gerçek olan",
@@ -2152,6 +2173,10 @@ const TR: typeof RU = {
   browserSave: "Kaydet",
   browserCreate: "Oluştur",
   browserOpen: "Aç",
+  browserStarting: "Hazırlanıyor…",
+  browserHeliumHint: "Helium ilk açılışta indirilir (194 MiB). Her profilin kendi verileri ve proxy’si vardır.",
+  browserHeliumError: "Helium hazırlanamadı: {0}",
+  browserHeliumUnavailable: "Helium, Windows x64 için ProxyBox uygulamasında kullanılabilir",
   browserOpenHint: (node: string) =>
     `«${node}» üzerinden tarayıcı penceresi aç. Pencere kendine ait: yer imleriniz ve oturumlarınız orada görünmez, onunkiler ise bir dahakine saklanır. Genel kip etkilenmez.`,
   browserEdit: (name: string) => `«${name}» profilini düzenle`,
@@ -2630,6 +2655,7 @@ const ID: typeof RU = {
   browserRandomHint: "Versi Chrome acak pada platform yang sama",
   browserIcon: "Gambar profil",
   browserIconHint: "Klik untuk mengganti gambar",
+  browserWindowIcon: "Ikon jendela",
   browserMismatch: (real: string) =>
     `Sec-CH-UA dan navigator.platform ikut berganti bersama teksnya, tetapi font, render, dan WebGL tetap milik «${real}»: situs yang mencocokkannya dengan teks akan melihat ketidakcocokan.`,
   browserUa: "user-agent — kosong berarti yang asli",
@@ -2657,6 +2683,10 @@ const ID: typeof RU = {
   browserSave: "Simpan",
   browserCreate: "Buat",
   browserOpen: "Buka",
+  browserStarting: "Menyiapkan…",
+  browserHeliumHint: "Helium diunduh pada peluncuran pertama (194 MiB). Setiap profil memiliki data dan proksi sendiri.",
+  browserHeliumError: "Helium tidak dapat disiapkan: {0}",
+  browserHeliumUnavailable: "Helium tersedia di aplikasi ProxyBox untuk Windows x64",
   browserOpenHint: (node: string) =>
     `Buka jendela peramban lewat «${node}». Jendelanya milik sendiri: markah dan sesi masuk Anda tidak muncul di sana, sedangkan miliknya tersimpan sampai lain kali. Mode umum tidak tersentuh.`,
   browserEdit: (name: string) => `Ubah «${name}»`,

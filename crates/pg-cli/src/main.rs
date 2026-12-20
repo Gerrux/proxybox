@@ -449,6 +449,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
                     // Зерно аватарки в консоли не спрашиваем: перекатывают её
                     // мышью, а пустое означает «по имени».
                     icon: String::new(),
+                    window_icon: core_ipc::BrowserWindowIcon::default(),
                     // Метки и одноразовость — дело списка в окне: консоль
                     // заводит профиль, отбирать в ней нечего.
                     tags: Vec::new(),

@@ -297,6 +297,9 @@ pub struct BrowserProfile {
     /// не меняет его картинку, если человек её выбрал сам.
     #[serde(default)]
     pub icon: String,
+    /// Значок окна в панели задач. Старым профилям соответствует Lucide.
+    #[serde(default)]
+    pub window_icon: BrowserWindowIcon,
     /// Метки, по которым список отбирается: «работа», «магазин», «US». Служба
     /// в них не смотрит, но держит их она: список профилей тот же на второй
     /// машине, и расставлять метки заново никто не станет.
@@ -340,11 +343,35 @@ impl Default for BrowserProfile {
             ua: String::new(),
             lang: String::new(),
             icon: String::new(),
+            window_icon: BrowserWindowIcon::default(),
             tags: Vec::new(),
             ephemeral: false,
             engine: Engine::default(),
             timezone: String::new(),
             compatibility: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserWindowIcon {
+    #[default]
+    Lucide,
+    Compass,
+    Pencil,
+    Rocket,
+    Sparkles,
+}
+
+impl BrowserWindowIcon {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lucide => "lucide",
+            Self::Compass => "compass",
+            Self::Pencil => "pencil",
+            Self::Rocket => "rocket",
+            Self::Sparkles => "sparkles",
         }
     }
 }
@@ -363,6 +390,7 @@ pub enum Engine {
     #[default]
     Chromium,
     Firefox,
+    Helium,
 }
 
 /// Браузерный профиль в корзине: удалённый, но ещё не стёртый. Каталог с его
@@ -1460,6 +1488,7 @@ mod tests {
                     ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)".into(),
                     lang: "nl-NL,nl,en-US,en".into(),
                     icon: "k3f9qa".into(),
+                    window_icon: BrowserWindowIcon::Compass,
                     tags: vec!["магазин".into()],
                     ephemeral: true,
                     engine: Engine::Firefox,
@@ -1658,6 +1687,7 @@ mod tests {
         .unwrap();
         assert!(profile.compatibility, "обновление не должно включать DevTools/RFP молча");
         assert!(BrowserProfile::default().compatibility, "новый профиль тоже должен быть совместимым");
+        assert_eq!(profile.window_icon, BrowserWindowIcon::Lucide);
     }
 
     #[test]
@@ -1923,11 +1953,12 @@ mod tests {
     fn the_frontend_knows_the_same_engines() {
         let ts = include_str!("../../../ui/app-shell/src/platform.ts");
         let line = ts.lines().find(|l| l.starts_with("export type Engine")).expect("тип движка в platform.ts");
-        for engine in [Engine::Chromium, Engine::Firefox] {
+        let engines = [Engine::Chromium, Engine::Firefox, Engine::Helium];
+        for engine in engines {
             let name = serde_json::to_string(&engine).unwrap();
             assert!(line.contains(&name), "движка {name} нет в platform.ts: {line}");
         }
-        assert_eq!(line.matches('"').count() / 2, 2, "движков ровно два: {line}");
+        assert_eq!(line.matches('"').count() / 2, engines.len(), "списки движков должны совпасть: {line}");
     }
 
     /// То же и по той же причине про языки: строки `"ru"`/`"en"`/`"fa"` окно
