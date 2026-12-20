@@ -207,7 +207,7 @@ mod native {
             }
             let hidden = hidden || unsafe { IsIconic(self.owner) != 0 };
             let tunnel = status.map(|s| s.tunnel);
-            let (title, detail) = words(status);
+            let (title, detail) = words(status, false);
             if hidden && self.last == Some(Tunnel::Up) && tunnel == Some(Tunnel::Down) {
                 self.warned = self.notify(&title, &detail);
             } else if self.warned && tunnel == Some(Tunnel::Up) {
@@ -295,7 +295,7 @@ mod native {
         }
     }
 
-    fn words(status: Option<&Status>) -> (String, String) {
+    fn words(status: Option<&Status>, compact: bool) -> (String, String) {
         let Some(s) = status else {
             return (
                 core_ipc::t("Служба не отвечает"),
@@ -320,6 +320,15 @@ mod native {
         if let (core_ipc::Tunnel::Up, Some(c)) = (s.tunnel, &s.country) {
             detail.push(c.clone());
         }
+        if compact && !detail.is_empty() {
+            // Ширину нативного меню задаёт самая длинная строка.
+            let mut node = detail.join(" · ");
+            if let Some((end, _)) = node.char_indices().nth(42) {
+                node.truncate(end);
+                node.push('…');
+            }
+            detail = vec![node];
+        }
         if let (core_ipc::Tunnel::Up, Some(ms)) = (s.tunnel, s.latency_ms) {
             detail.push(format!("{ms} ms"));
         }
@@ -329,6 +338,8 @@ mod native {
         // Охват называем всегда: «весь компьютер» меняет не состояние, а того, о
         // ком оно, и молчать об этом в трее нельзя — окна может не быть вовсе.
         match s.scope {
+            core_ipc::Scope::Split if compact && s.tunnel == core_ipc::Tunnel::Up => {}
+            core_ipc::Scope::Split if compact => detail.push(core_ipc::t("раздельно")),
             core_ipc::Scope::Split => detail.push(core_ipc::t(
                 "раздельно: выбранные приложения и наборы правил напрямую, остальное через туннель",
             )),
@@ -447,7 +458,7 @@ mod native {
     }
     fn build_menu(status: Option<&Status>) -> Result<Menu, tray_icon::menu::Error> {
         use core_ipc::t;
-        let (title, detail) = words(status);
+        let (title, detail) = words(status, true);
         let menu = Menu::new();
         menu.append(&MenuItem::new(title, false, None))?;
         menu.append(&MenuItem::new(detail, false, None))?;
