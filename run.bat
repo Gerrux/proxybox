@@ -6,78 +6,38 @@ rem ===========================================================================
 chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
+set "SINGBOX=%CD%\src-tauri\binaries\sing-box.exe"
+set "MISSING="
 if /i "%~1"=="gpui" goto :gpui
+if /i "%~1"=="dev-tauri" goto :dev_tauri
+if /i "%~1"=="dev-browser" goto :dev_browser
 title proxybox launcher
 
 echo ==========================================================
 echo   proxybox  -  проверка окружения и запуск
 echo ==========================================================
 echo.
-echo [1/3] Обязательные компоненты...
-echo.
-
-set "MISSING="
-call :check "Node.js"    "node -v"         "https://nodejs.org  (LTS 20+)"
-call :check "pnpm"       "pnpm -v"         "npm i -g pnpm"
-call :check "Rust/cargo" "cargo --version" "https://rustup.rs"
-
-rem --- права: службе нужны админские (TUN и правила брандмауэра) ---
-net session >nul 2>nul
-if errorlevel 1 (
-  echo   [ ! ]  права обычного пользователя - служба НЕ поднимет TUN и не
-  echo          поставит правила брандмауэра. Приватный режим не заработает.
-  set "ASK="
-  set /p "ASK=         Перезапустить от имени администратора? [Y/n]: "
-  if /i not "!ASK!"=="n" (
-    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
-    exit /b 0
-  )
-) else (
-  echo   [OK]   права администратора
-)
-
-echo.
-if defined MISSING (
-  echo ----------------------------------------------------------
-  echo  Не хватает компонентов ^(см. [НЕТ] выше^). Установите их
-  echo  по подсказкам и запустите run.bat снова.
-  echo ----------------------------------------------------------
-  echo.
-  pause
-  exit /b 1
-)
-
-echo [2/3] Подготовка...
-echo.
-set "SINGBOX=%CD%\src-tauri\binaries\sing-box.exe"
-echo   - sing-box...
-powershell -NoProfile -ExecutionPolicy Bypass -File "installer\get-singbox.ps1"
-if errorlevel 1 ( echo   ОШИБКА сборки sing-box. & echo. & pause & exit /b 1 )
-echo   - зависимости ^(pnpm install^)...
-call pnpm install
-if errorlevel 1 ( echo   ОШИБКА pnpm install. & echo. & pause & exit /b 1 )
-echo.
-
-echo [3/3] Что запустить?
+echo Что запустить?
 echo ==========================================================
-echo     [1] Служба + окно приложения ^(Tauri dev^)
+echo     [1] Окно GPUI для уже запущенной службы
 echo     [2] Служба + интерфейс в браузере ^(http://127.0.0.1:5173^)
 echo     [3] Собрать установщик ^(NSIS^)
 echo     [4] Тесты ядра ^(cargo test^)
 echo     [5] Проверка окружения ^(proxybox doctor^)
-echo     [6] Окно GPUI для уже запущенной службы
+echo     [6] Служба + прежнее окно WebView ^(Tauri dev^)
 echo ==========================================================
 set "CHOICE="
-set /p "CHOICE=Выбор [2]: "
-if "%CHOICE%"=="" set "CHOICE=2"
+set /p "CHOICE=Выбор [1]: "
+if "!CHOICE!"=="" set "CHOICE=1"
 
-if "%CHOICE%"=="1" goto :dev_tauri
-if "%CHOICE%"=="2" goto :dev_browser
-if "%CHOICE%"=="3" goto :build
-if "%CHOICE%"=="4" ( echo. & call cargo test --workspace & goto :end )
-if "%CHOICE%"=="5" goto :doctor
-if "%CHOICE%"=="6" goto :gpui
-echo Неизвестный выбор: %CHOICE%
+if "!CHOICE!"=="1" goto :gpui
+if "!CHOICE!"=="2" goto :dev_browser
+if "!CHOICE!"=="3" goto :build
+if "!CHOICE!"=="4" goto :test
+if "!CHOICE!"=="5" goto :doctor
+if "!CHOICE!"=="6" goto :dev_tauri
+echo Неизвестный выбор.
+cmd /c exit 1
 goto :end
 
 rem ---------------------------------------------------------------------------
@@ -98,6 +58,9 @@ call "%~dp0run-gpui.bat"
 exit /b %errorlevel%
 
 :dev_tauri
+call :dev_precheck dev-tauri
+if errorlevel 2 exit /b 0
+if errorlevel 1 goto :end
 call :tauri_precheck
 if errorlevel 1 goto :end
 call :service
@@ -107,6 +70,9 @@ call cargo tauri dev
 goto :end
 
 :dev_browser
+call :dev_precheck dev-browser
+if errorlevel 2 exit /b 0
+if errorlevel 1 goto :end
 call :service
 if errorlevel 1 goto :end
 echo.
@@ -117,20 +83,63 @@ call pnpm --filter app-shell dev
 goto :end
 
 :build
-call :tauri_precheck
+call :require_cargo
 if errorlevel 1 goto :end
 echo. & echo Сборка установщика...
 powershell -NoProfile -ExecutionPolicy Bypass -File "installer\build.ps1"
 goto :end
 
+:test
+call :require_cargo
+if errorlevel 1 goto :end
+call cargo test --workspace
+goto :end
+
 :doctor
+call :require_cargo
+if errorlevel 1 goto :end
 call cargo build -p pg-cli
+if errorlevel 1 goto :end
 set "PG_SINGBOX=%SINGBOX%"
 echo.
 call target\debug\proxybox.exe doctor
 goto :end
 
 rem ---------------------------------------------------------------------------
+:dev_precheck
+set "MISSING="
+call :require_cargo
+call :check "Node.js" "node -v" "https://nodejs.org  (LTS 20+)"
+call :check "pnpm"    "pnpm -v" "npm i -g pnpm"
+if defined MISSING exit /b 1
+rem --- права: службе нужны админские (TUN и правила брандмауэра) ---
+net session >nul 2>nul
+if errorlevel 1 (
+  echo   [ ! ]  права обычного пользователя - служба НЕ поднимет TUN и не
+  echo          поставит правила брандмауэра. Приватный режим не заработает.
+  set "ASK="
+  set /p "ASK=         Перезапустить от имени администратора? [Y/n]: "
+  if /i not "!ASK!"=="n" (
+    powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -ArgumentList '%~1' -Verb RunAs"
+    exit /b 2
+  )
+) else (
+  echo   [OK]   права администратора
+)
+
+echo   - sing-box...
+powershell -NoProfile -ExecutionPolicy Bypass -File "installer\get-singbox.ps1"
+if errorlevel 1 ( echo   ОШИБКА подготовки sing-box. & exit /b 1 )
+echo   - зависимости ^(pnpm install^)...
+call pnpm install
+if errorlevel 1 ( echo   ОШИБКА pnpm install. & exit /b 1 )
+exit /b 0
+
+:require_cargo
+call :check "Rust/cargo" "cargo --version" "https://rustup.rs"
+if defined MISSING exit /b 1
+exit /b 0
+
 :tauri_precheck
 rem Tauri проверяет наличие sidecar-бинарников и на dev, не только на сборке.
 powershell -NoProfile -ExecutionPolicy Bypass -File "installer\sidecars.ps1" -Config debug
@@ -165,6 +174,7 @@ exit /b 0
 
 rem ---------------------------------------------------------------------------
 :end
+set "RESULT=%errorlevel%"
 echo.
 pause
-exit /b 0
+exit /b %RESULT%

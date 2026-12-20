@@ -22,9 +22,8 @@ jobs:
           go-version: '1.25.6'
           cache: false
 
-      # Версию окно берёт из tauri.conf.json и по ней же сравнивает себя со
-      # списком релизов. Разъедься тег и версия — установленное приложение
-      # считало бы себя устаревшим навсегда.
+      # Версию установщика сверяем с тегом, а версию исполняемого
+      # файла GPUI с установщиком дополнительно сверяет build.ps1.
       - name: тег совпадает с версией
         shell: pwsh
         run: |
@@ -42,8 +41,9 @@ jobs:
         env:
           PG_SINGBOX: ${{ github.workspace }}/src-tauri/binaries/sing-box.exe
 
-      # pnpm берётся из packageManager в package.json, отдельный action не нужен.
-      - run: corepack enable
+      - name: Тесты GPUI
+        working-directory: src-gpui
+        run: cargo test --release --locked
 
       # cargo-tauri ставится из исходников, это минуты. Кеш не заводим: релиз
       # собирается по тегу, а не на каждый пуш.
@@ -59,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          $exe = Get-ChildItem src-tauri/target/gpui/release/bundle/nsis/*.exe | Select-Object -First 1
           if (-not $exe) { throw "установщик не собрался" }
           # Релиз к этому моменту может уже существовать: повторный прогон по
           # тому же тегу (упал linux-job, тег переставлен на исправление) иначе

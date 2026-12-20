@@ -18,8 +18,8 @@ crates/
                      на Windows — служба SCM (install/uninstall в ней же),
                      на Linux — systemd-юнит (installer/proxybox.service)
   pg-cli/            бинарник proxybox — headless-клиент контракта
-src-tauri/           Tauri 2.x оболочка (отдельный Cargo-проект для Windows
-                     и Linux); пробрасывает запросы фронтенда в core-ipc
+src-gpui/            основной клиент Windows на Rust и GPUI
+src-tauri/           Tauri 2.x для Linux, разработки WebView и упаковки NSIS
 ui/app-shell/        Vite+React+TS+Tailwind: статус, профили, приложения, журнал
 resources/apps/      каталог-дополнение к реестру: консольные инструменты и то,
                      что не регистрируется (catalog.v1.json, вшит в core-apps)
@@ -42,7 +42,7 @@ scripts/bench-cores.sh  сравнение ядер (sing-box / mihomo / Xray) �
   не даст стартовать юниту без `nft`.
 - Для сборки десктопа нужен Tauri CLI 2.x
   (`cargo install tauri-cli --version "^2"`). На Windows нужны MSVC Build Tools
-  и WebView2, на Linux — dev-пакеты WebKitGTK 4.1, GTK 3 и librsvg.
+  и Windows SDK. WebView2 требуется только для старого интерфейса. На Linux — dev-пакеты WebKitGTK 4.1, GTK 3 и librsvg.
 - [Сборка драйвера](../crates/core-wfp/BUILD-WINDOWS.md) требует отдельной
   среды Windows с WDK.
 
@@ -77,7 +77,9 @@ cargo run -p pg-cli -- doctor                  # почему не работа�
 pnpm --filter app-shell dev                   # фронтенд на :5173; дев-сервер
                                               # сам ходит в службу (см. vite.config.ts),
                                               # так интерфейс живой и без Tauri
-cargo tauri dev                               # окно с фронтендом (Windows и Linux)
+run-gpui.bat                                  # основное окно Windows с текущей службой
+preview-gpui.bat                              # деморежим GPUI без службы
+cargo tauri dev                               # разработка интерфейса WebView
 
 pnpm validate                                 # lint + build + cargo test
 cargo check --workspace --target x86_64-pc-windows-msvc   # проверка windows-веток

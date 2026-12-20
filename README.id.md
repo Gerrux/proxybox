@@ -4,6 +4,8 @@
 
 <h1 align="center">proxybox</h1>
 
+<p align="center"><a href="src-gpui/README.md">Klien GPUI untuk Windows</a> · <a href="preview-gpui.bat">Mode demo</a></p>
+
 <p align="center">Sebuah bodi pejal dengan satu lubang tembus: lalu lintas punya tepat satu jalan keluar, dan jalan itu milik kita.</p>
 
 <p align="center"><a href="https://gerrux.github.io/proxybox/">Situs</a> · <a href="https://github.com/Gerrux/proxybox/releases">Unduh</a> · <a href="docs/">Dokumentasi</a> · <a href="docs/brand.md">Identitas</a></p>
@@ -24,8 +26,7 @@ terowongan, tidak ada jaringan. Lalu lintas aplikasi lain sama sekali tidak
 disentuh.
 
 Inti Rust dalam crate workspace, sebuah layanan di atasnya. Di Windows 10/11
-ada tambahan cangkang desktop Tauri 2.x dan frontend Vite + React + TS +
-Tailwind — antarmuka, layanan, dan penginstal sama-sama berbicara enam bahasa.
+tersedia aplikasi desktop native berbasis GPUI. Antarmuka, layanan, dan penginstal sama-sama berbicara enam bahasa.
 Di Linux untuk saat ini baru ada layanan dan konsol (`proxybox`): belum ada
 jendela, belum ada paket, dan belum ada daftar putih yang sesungguhnya —
 rinciannya di [docs/install.md](docs/install.md) dan

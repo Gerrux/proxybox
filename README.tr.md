@@ -4,6 +4,8 @@
 
 <h1 align="center">proxybox</h1>
 
+<p align="center"><a href="src-gpui/README.md">Windows için GPUI istemcisi</a> · <a href="preview-gpui.bat">Demo modu</a></p>
+
 <p align="center">Baştan başa tek bir delik açılmış bir gövde: trafiğin tam olarak bir çıkışı var, o da bizim.</p>
 
 <p align="center"><a href="https://gerrux.github.io/proxybox/">Site</a> · <a href="https://github.com/Gerrux/proxybox/releases">İndir</a> · <a href="docs/">Belgeler</a> · <a href="docs/brand.md">Marka</a></p>
@@ -23,8 +25,7 @@ tünelinizden çıkar; tünel yoksa ağ da yoktur. Diğer uygulamaların trafiğ
 dokunulmaz.
 
 Çalışma alanı crate'lerinde bir Rust çekirdeği, üstünde bir hizmet. Windows
-10/11'de bunun yanında Tauri 2.x masaüstü kabuğu ve Vite + React + TS +
-Tailwind ön yüzü de var — arayüz, hizmet ve kurulum programı altı dil
+10/11'de bunun yanında GPUI tabanlı bir masaüstü uygulaması da var. Arayüz, hizmet ve kurulum programı altı dil
 konuşuyor. Linux'ta şimdilik yalnızca hizmet ve konsol (`proxybox`) var: ne
 pencere, ne paket, ne de gerçek bir beyaz liste — ayrıntılar
 [docs/install.md](docs/install.md) ve [docs/limitations.md](docs/limitations.md) içinde.

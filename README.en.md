@@ -4,6 +4,8 @@
 
 <h1 align="center">proxybox</h1>
 
+<p align="center"><a href="src-gpui/README.md">Native GPUI client for Windows</a> · <a href="preview-gpui.bat">Demo mode</a></p>
+
 <p align="center">A solid body with one bore through it: traffic has exactly one way out, and it is ours.</p>
 
 <p align="center"><a href="https://gerrux.github.io/proxybox/">Site</a> · <a href="https://github.com/Gerrux/proxybox/releases">Download</a> · <a href="docs/">Docs</a> · <a href="docs/brand.md">Brand</a></p>
@@ -23,8 +25,7 @@ network only through your tunnel; no tunnel, no network. Traffic from every
 other application is left alone entirely.
 
 A Rust core in workspace crates, a service on top of it. On Windows 10/11 that
-also comes with a Tauri 2.x desktop shell and a Vite + React + TS + Tailwind
-frontend — the interface, the service and the installer all speak six
+also comes with a native GPUI desktop app. The interface, the service and the installer all speak six
 languages. On Linux there is, for now, only the service and the console
 (`proxybox`): no window, no package and no real whitelist yet — details in
 [docs/install.md](docs/install.md) and [docs/limitations.md](docs/limitations.md).

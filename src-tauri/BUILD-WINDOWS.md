@@ -1,43 +1,32 @@
 # Сборка на Windows
 
-Собирается только на Windows: Tauri тянет WebView2, служба — WinAPI. На Linux
-доступны ядро (`cargo test --workspace`) и фронтенд; `cargo check --workspace
---target x86_64-pc-windows-msvc` проверяет и windows-ветки кода, но не линкует.
+Окно Windows собирается из `src-gpui`. Tauri CLI упаковывает готовый
+исполняемый файл в NSIS. Для этого не требуются WebView2, Node.js и pnpm.
 
 ## Что нужно
 
-- Rust + MSVC Build Tools, WebView2 Runtime (на Windows 11 уже есть)
-- `cargo install tauri-cli --version "^2"`
-- Node + pnpm 9+
-- `sing-box.exe` для Windows — [релизы](https://github.com/SagerNet/sing-box/releases),
-  вместе с файлом `LICENSE` из того же архива
+- rustup, MSVC Build Tools и Windows SDK
+- `cargo install tauri-cli --version "^2" --locked`
+- Go для сборки закреплённой версии sing-box
 
 ## Сборка
 
 ```powershell
-mkdir src-tauri\binaries
-copy путь\к\sing-box\LICENSE src-tauri\binaries\LICENSE-sing-box.txt
-pwsh installer\build.ps1 -SingBox путь\к\sing-box.exe
+pwsh installer\build.ps1
 ```
 
-Скрипт собирает `pg-service.exe` и `proxybox.exe`, раскладывает их с
-суффиксом целевой платформы в `src-tauri\binaries\` (так Tauri ожидает
-sidecar-бинарники), затем собирает окно и установщик NSIS в
-`src-tauri\target\release\bundle\nsis\`.
-
-Для arm64: `-Triple aarch64-pc-windows-msvc` и sing-box соответствующей сборки.
+Скрипт собирает окно, службу, CLI и sing-box. В установщик входит
+`pg-desktop.exe` из GPUI. Готовый установщик находится в
+`src-tauri\target\gpui\release\bundle\nsis\`.
+Для arm64 запускайте сборку на Windows arm64 с соответствующим Rust toolchain.
 
 ## Выпуск
 
-```bash
-# версия живёт в одном месте — окно берёт её оттуда же и по ней сравнивает
-# себя со списком релизов
-git commit -am "версия 0.2.0"   # правка version в src-tauri/tauri.conf.json
-git tag v0.2.0 && git push --tags
-```
+Синхронизируйте версии в `src-gpui/Cargo.toml`, `src-gpui/Cargo.lock` и
+`src-tauri/tauri.conf.json`. Тег выпуска имеет вид `vX.Y.Z`.
 
 Дальше `.github/workflows/release.yml` на windows-latest прогоняет тесты,
-собирает тем же `installer/build.ps1` (sing-box скачивается сам) и кладёт
+собирает тем же `installer/build.ps1` (sing-box собирается из исходников) и кладёт
 установщик в релиз GitHub. Тег обязан совпадать с версией из `tauri.conf.json` —
 иначе сборка падает первым же шагом, до долгой части.
 

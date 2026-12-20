@@ -4,6 +4,8 @@
 
 <h1 align="center">proxybox</h1>
 
+<p align="center"><a href="src-gpui/README.md">برنامهٔ بومی GPUI برای ویندوز</a> · <a href="preview-gpui.bat">حالت نمایشی</a></p>
+
 <p align="center">بدنه‌ای توپر با یک سوراخ سرتاسری: ترافیک دقیقاً یک راه خروج دارد، و آن راه از آنِ ماست.</p>
 
 <p align="center"><a href="https://gerrux.github.io/proxybox/">وب‌سایت</a> · <a href="https://github.com/Gerrux/proxybox/releases">دانلود</a> · <a href="docs/">مستندات</a> · <a href="docs/brand.md">هویت بصری</a></p>
@@ -25,7 +27,7 @@
 ترافیک بقیهٔ برنامه‌ها اصلاً دست زده نمی‌شود.
 
 هستهٔ Rust در crateهای workspace، یک سرویس روی آن. در ویندوز ۱۰ و ۱۱ کنار آن
-پوستهٔ دسکتاپ Tauri 2.x و frontend با Vite + React + TS + Tailwind هم هست —
+برنامهٔ دسکتاپ بومی مبتنی بر GPUI هم هست.
 رابط کاربری، سرویس و نصب‌کننده هر سه به شش زبان سخن می‌گویند. در لینوکس فعلاً
 فقط سرویس و کنسول (`proxybox`) هست: نه پنجره‌ای، نه بسته‌ای و نه فهرست سفید
 واقعی — جزئیات در [docs/install.md](docs/install.md) و

@@ -4,6 +4,8 @@
 
 <h1 align="center">proxybox</h1>
 
+<p align="center"><a href="src-gpui/README.md">Windows 原生 GPUI 客户端</a> · <a href="preview-gpui.bat">演示模式</a></p>
+
 <p align="center">一个只有一条贯通孔道的实心壳体：流量只有一条出路，而它归我们所有。</p>
 
 <p align="center"><a href="https://gerrux.github.io/proxybox/">网站</a> · <a href="https://github.com/Gerrux/proxybox/releases">下载</a> · <a href="docs/">文档</a> · <a href="docs/brand.md">品牌规范</a></p>
@@ -22,7 +24,7 @@
 没有隧道，就没有网络。其他应用的流量完全不受干预。
 
 工作区 crate 中的 Rust 内核，其上是一个服务。在 Windows 10/11 上，还多一层
-Tauri 2.x 桌面外壳和 Vite + React + TS + Tailwind 前端——界面、服务和安装程序都
+基于 GPUI 的原生桌面界面。界面、服务和安装程序都
 支持六种语言。在 Linux 上目前只有服务和命令行（`proxybox`）：还没有窗口、没有
 安装包，也没有真正的白名单——详见 [docs/install.md](docs/install.md) 与
 [docs/limitations.md](docs/limitations.md)。
