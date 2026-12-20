@@ -8,8 +8,13 @@ MODULE=github.com/sagernet/sing-box
 BIN="$INSTALLER/../src-tauri/binaries"
 SB="$BIN/sing-box"
 LICENSE="$BIN/LICENSE-sing-box.txt"
+STAMP="$BIN/sing-box.build"
+LDFLAGS="-s -w -X $MODULE/constant.Version=$VERSION"
+RECIPE="$VERSION $(go env GOOS GOARCH | paste -sd /) $SING_BOX_TAGS $LDFLAGS"
 
-if [[ -x "$SB" && -f "$LICENSE" ]] && "$SB" version | grep -Fx "sing-box version $VERSION" >/dev/null; then
+# Одной версии недостаточно: опции сборки и сам бинарник могли измениться.
+if [[ -x "$SB" && -f "$LICENSE" && -f "$STAMP" ]] &&
+   [[ $(cat "$STAMP") == "$RECIPE $(sha256sum < "$SB")" ]]; then
   exit 0
 fi
 
@@ -21,7 +26,8 @@ trap 'rm -rf -- "$TMP"' EXIT
 (
   cd "$SOURCE"
   CGO_ENABLED=0 go build -mod=readonly -trimpath -tags "$SING_BOX_TAGS" \
-    -ldflags "-X $MODULE/constant.Version=$VERSION" -o "$TMP/sing-box" ./cmd/sing-box
+    -ldflags "$LDFLAGS" -o "$TMP/sing-box" ./cmd/sing-box
 )
 install -m 644 "$SOURCE/LICENSE" "$LICENSE"
 install -m 755 "$TMP/sing-box" "$SB"
+printf '%s %s\n' "$RECIPE" "$(sha256sum < "$TMP/sing-box")" > "$STAMP"

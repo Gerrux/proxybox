@@ -29,7 +29,7 @@ jobs:
       # иначе CI зеленеет на той, которой нет у людей.
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.6'
+          go-version: '1.26.12'
           cache: false
       - name: sing-box для сторожей запуска
         run: |
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.6'
+          go-version: '1.26.12'
           cache: false
       - name: Тесты GPUI
         working-directory: src-gpui
@@ -102,7 +102,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.6'
+          go-version: '1.26.12'
           cache: false
       # Версия sing-box закреплена в установщике, и она обязана быть одна на
       # установщик и на CI: иначе CI зеленеет на версии, которой нет ни у кого.
