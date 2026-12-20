@@ -166,7 +166,11 @@ export type ProfileInfo = {
 };
 
 /** Идущий прогон профилей: сколько смерено из скольких. null — не идёт. */
-export type TestRun = { done: number; total: number };
+export type TestRun = {
+  done: number;
+  total: number;
+  profiles?: Partial<Record<string, "queued" | "running">>;
+};
 
 /** Горячая часть статуса и отпечаток холодной (`cold`). Окно спрашивает его
  *  каждые две секунды вместо полного статуса и идёт за полным, только когда

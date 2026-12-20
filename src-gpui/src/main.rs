@@ -676,7 +676,7 @@ mod tests {
             rx_rate: 33,
             tx_rate: 44,
             retry_in: Some(9),
-            testing: Some(core_ipc::TestRun { done: 1, total: 4 }),
+            testing: Some(core_ipc::TestRun { done: 1, total: 4, ..Default::default() }),
             cold: core_ipc::cold_hash(&data),
         };
         apply_pulse(&mut s, p.clone());

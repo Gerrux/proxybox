@@ -1005,12 +1005,22 @@ pub struct Status {
     pub bypass: Vec<String>,
 }
 
-/// Сколько узлов прогон уже прошёл. Не сохраняется на диск: прогон не переживает
-/// перезапуск службы, а поле, пережившее его, означало бы вечный бегунок.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Ход текущего прогона. Не сохраняется на диск.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestRun {
     pub done: usize,
     pub total: usize,
+    /// Оставшиеся профили. По завершении профиль убирается отсюда, а результат
+    /// появляется в `Status::probes`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, TestPhase>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestPhase {
+    Queued,
+    Running,
 }
 
 /// Горячая часть статуса — то, что двигается само, без команды человека, —
@@ -1056,7 +1066,7 @@ impl Pulse {
             rx_rate: status.rx_rate,
             tx_rate: status.tx_rate,
             retry_in: status.retry_in,
-            testing: status.testing,
+            testing: status.testing.clone(),
             cold: cold_hash(status),
         }
     }
@@ -1504,7 +1514,11 @@ mod tests {
                     plain: true,
                     favorite: true,
                 }],
-                testing: Some(TestRun { done: 3, total: 8 }),
+                testing: Some(TestRun {
+                    done: 3,
+                    total: 8,
+                    profiles: BTreeMap::from([("дом".into(), TestPhase::Running)]),
+                }),
                 browsers: vec!["работа".into()],
                 browser_profiles: vec![BrowserProfile {
                     name: "работа".into(),
@@ -1568,7 +1582,11 @@ mod tests {
                 rx_rate: 3,
                 tx_rate: 4,
                 retry_in: None,
-                testing: Some(TestRun { done: 1, total: 2 }),
+                testing: Some(TestRun {
+                    done: 1,
+                    total: 2,
+                    profiles: BTreeMap::from([("дом".into(), TestPhase::Queued)]),
+                }),
                 cold: 7,
             }),
             Response::Error { message: "нет".into() },
@@ -1603,7 +1621,7 @@ mod tests {
         hot.rx_rate = 8;
         hot.tx_rate = 9;
         hot.retry_in = Some(3);
-        hot.testing = Some(TestRun { done: 1, total: 2 });
+        hot.testing = Some(TestRun { done: 1, total: 2, ..Default::default() });
         assert_eq!(cold_hash(&hot), cold, "горячие поля не двигают отпечаток");
         let pulse = Pulse::of(&hot);
         assert_eq!((pulse.tunnel, pulse.rx, pulse.tx, pulse.cold), (Tunnel::Up, 5, 6, cold));

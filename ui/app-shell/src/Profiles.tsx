@@ -1111,7 +1111,7 @@ export function Profiles({
           // которые панель обязана отличаться от зависшей.
           label: testing ? s.testingProgress(testing.done, testing.total) : busy ? s.testing : s.testProfiles,
           hint: s.testProfilesHint,
-          disabled: busy,
+          disabled: busy || testing != null,
           onPick: () => void act({ cmd: "test-profiles", arg: { only: null } }),
         }
       : null;
@@ -1174,7 +1174,7 @@ export function Profiles({
               </span>
               {!compact && (
                 <Button
-                  disabled={busy}
+                  disabled={busy || testing != null}
                   onClick={() => void act({ cmd: "test-profiles", arg: { only: [...selected] } })}
                 >
                   {s.testOne}
@@ -1200,7 +1200,7 @@ export function Profiles({
                     present<MenuItem>(
                       compact && {
                         label: s.testOne,
-                        disabled: busy,
+                        disabled: busy || testing != null,
                         onPick: () => void act({ cmd: "test-profiles", arg: { only: [...selected] } }),
                       },
                       compact && { label: s.exportShort, onPick: () => void exportLinks([...selected]) },
@@ -2035,6 +2035,7 @@ function Rows({
         const name = item.name;
         const active = status?.profile === name;
         const probe = probeOf.get(name);
+        const phase = status?.testing?.profiles?.[name];
         // У активного профиля точка выхода известна и без прогона —
         // её спросил сам туннель.
         const country = probe?.country ?? (active && status?.tunnel === "up" ? status.country : null);
@@ -2076,7 +2077,7 @@ function Rows({
             // же прогоном, что и кнопка панели: каталог проверки у них общий.
             label: s.testOne,
             hint: s.testOneHint,
-            disabled: busy,
+            disabled: busy || status?.testing != null,
             onPick: () => void act({ cmd: "test-profiles", arg: { only: [name] } }),
           },
           {
@@ -2260,25 +2261,33 @@ function Rows({
                   цепочкой сквозь общий туннель. Сравнивать такие числа с
                   выключенным режимом нельзя, а выбирают узел именно
                   сравнением — значит, сказать об этом обязано само число. */}
-              {probe && (
-                <span
-                  className={`flex shrink-0 items-center justify-end font-mono text-xs ${
-                    tight ? "w-16" : "w-24"
-                  } ${latencyTone(probe.latency_ms) || "text-muted"}`}
-                >
-                  {/* Только число, тоном задержки: полоска рядом повторяла его
-                      же длиной, и в столбце стояли две шкалы одного замера. */}
-                  <Verdict
-                    probe={probe}
-                    failed={s.probeFailed}
-                    measured={
-                      status?.tunnel === "up"
-                        ? `${measuredAgo(s, probe.at)} · ${s.latencyThroughTunnel}`
-                        : measuredAgo(s, probe.at)
-                    }
-                  />
-                </span>
-              )}
+              <span
+                className={`flex shrink-0 items-center justify-end font-mono text-xs ${tight ? "w-16" : "w-24"}`}
+              >
+                {phase === "running" ? (
+                  <span title={s.probeRunning}>
+                    <span aria-hidden="true" className="text-[10px] text-accent motion-safe:animate-pulse">•••</span>
+                    <span className="sr-only">{s.probeRunning}</span>
+                  </span>
+                ) : probe && phase !== "queued" ? (
+                  <span className={`min-w-0 ${latencyTone(probe.latency_ms) || "text-muted"}`}>
+                    <Verdict
+                      probe={probe}
+                      failed={s.probeFailed}
+                      measured={
+                        status?.tunnel === "up"
+                          ? `${measuredAgo(s, probe.at)} · ${s.latencyThroughTunnel}`
+                          : measuredAgo(s, probe.at)
+                      }
+                    />
+                  </span>
+                ) : (
+                  <span className="text-muted" title={phase === "queued" ? s.probeQueued : s.probeUntested}>
+                    <span aria-hidden="true">—</span>
+                    <span className="sr-only">{phase === "queued" ? s.probeQueued : s.probeUntested}</span>
+                  </span>
+                )}
+              </span>
               {/* «⋯» проступает по наведению и по фокусу (место держит всегда,
                   строка не прыгает): одиннадцать одинаковых значков столбцом
                   читались шумом, а меню есть и по правой кнопке. */}
