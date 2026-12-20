@@ -2335,13 +2335,11 @@ mod tests {
 
     #[test]
     fn a_saved_urltest_group_becomes_native_outbounds() {
-        let mut vless = core_config::parse(
-            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@192.0.2.1:443?security=tls&sni=example.test",
+        let vless = core_config::parse(
+            "vless://b831381d-6324-4d53-ad4f-8cda48b30811@192.0.2.1:443?security=reality&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=abcd&sni=example.test&flow=xtls-rprx-vision",
         ).unwrap().node;
-        vless["tag"] = json!("vless-node");
-        let mut hy2 = core_config::parse("hy2://fixture@192.0.2.2:443?sni=example.test").unwrap().node;
-        hy2["tag"] = json!("hy2-node");
-        let group = json!({ "type": "vless-urltest", "members": [vless, hy2] });
+        let hy2 = core_config::parse("hy2://fixture@192.0.2.2:443?sni=example.test").unwrap().node;
+        let group = core_config::urltest_from_profiles([("vless-node", &vless), ("hy2-node", &hy2)]).unwrap();
         for tun in [false, true] {
             let cfg = build_config(&group, &Options {
                 tun, bypass: vec!["example.org".into()], ..Default::default()

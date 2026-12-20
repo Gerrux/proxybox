@@ -684,6 +684,7 @@ export function Profiles({
   // открывали, уезжало вниз — в том числе строка, на которую человек уже
   // целился.
   const [adding, setAdding] = useState(false);
+  const [creatingAuto, setCreatingAuto] = useState(false);
   const needle = query.trim().toLowerCase();
   const match = (p: ProfileInfo) =>
     !needle || p.name.toLowerCase().includes(needle) || p.server.toLowerCase().includes(needle);
@@ -1347,6 +1348,25 @@ export function Profiles({
             }}
           >
             <ProfileImport s={s} initial={pasted} act={act} />
+            {profiles.length > 0 && (
+              <div className="flex border-t border-edge pt-2">
+                <Button
+                  variant="quiet"
+                  onClick={() => {
+                    setAdding(false);
+                    setPasted("");
+                    setCreatingAuto(true);
+                  }}
+                >
+                  {s.createAutoProfile}
+                </Button>
+              </div>
+            )}
+          </Modal>
+        )}
+        {creatingAuto && (
+          <Modal title={s.createAutoProfile} onClose={() => setCreatingAuto(false)}>
+            <AutoProfileForm s={s} profiles={profiles} act={act} onDone={() => setCreatingAuto(false)} />
           </Modal>
         )}
         {!grouped && profiles.length === 0 ? (
@@ -1550,6 +1570,94 @@ export function Profiles({
         </Modal>
       )}
     </Panel>
+  );
+}
+
+function AutoProfileForm({
+  s,
+  profiles,
+  act,
+  onDone,
+}: {
+  s: Strings;
+  profiles: ProfileInfo[];
+  act: Act;
+  onDone: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const candidates = profiles.filter((profile) => profile.auto_candidate);
+  const available = new Set(candidates.map((profile) => profile.name));
+  const sources = selected.filter((source) => available.has(source));
+  const needle = query.trim().toLowerCase();
+  const visible = candidates.filter((profile) =>
+    [profile.name, profile.server].some((value) => value.toLowerCase().includes(needle)),
+  );
+  const canSave = name.trim() !== "" && sources.length >= 2 && !busy;
+
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!canSave) return;
+        setBusy(true);
+        setError(null);
+        void act({ cmd: "create-auto-profile", arg: { name: name.trim(), profiles: sources } }, { local: true })
+          .then((reply) => {
+            if (reply?.reply === "done") onDone();
+            else setError(reply?.reply === "error" ? reply.data.message : s.serviceDown);
+          })
+          .finally(() => setBusy(false));
+      }}
+    >
+      <label className="flex flex-col gap-1 text-sm">
+        {s.editName}
+        <input
+          autoFocus
+          className={FIELD}
+          spellCheck={false}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </label>
+      <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy}>
+        <legend className="mb-1 text-sm text-muted">
+          {candidates.length < 2 ? s.autoProfilesMissing : s.autoProfilesHint}
+        </legend>
+        {(candidates.length > SEARCH_FROM || query !== "") && (
+          <SearchField value={query} onChange={setQuery} placeholder={s.searchProfiles} />
+        )}
+        <div className="scroll max-h-64 overflow-y-auto">
+          {visible.map(({ name, server }) => (
+            <label key={name} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-surface-2">
+              <input
+                type="checkbox"
+                checked={sources.includes(name)}
+                onChange={(event) => setSelected(
+                  event.target.checked ? [...sources, name] : sources.filter((source) => source !== name),
+                )}
+                className="shrink-0"
+              />
+              <span className="min-w-0 break-words text-sm">
+                {name}
+                <span className="mt-0.5 block text-xs text-muted">{server}</span>
+              </span>
+            </label>
+          ))}
+          {needle && visible.length === 0 && <p className="p-2 text-sm text-muted">{s.autoProfilesNoMatches}</p>}
+        </div>
+      </fieldset>
+      {error && <p role="alert" className="text-sm text-fault">{error}</p>}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {sources.length > 0 && <span className="me-auto text-xs text-muted">{s.autoProfilesSelected(sources.length)}</span>}
+        <Button onClick={onDone}>{s.cancel}</Button>
+        <Button variant="primary" type="submit" disabled={!canSave}>{s.save}</Button>
+      </div>
+    </form>
   );
 }
 

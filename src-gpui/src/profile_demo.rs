@@ -14,10 +14,22 @@ pub(in crate::demo) fn install(status: &mut Status) {
         server: "audit-node.example.invalid:1080".into(),
         ..ProfileInfo::default()
     });
+    for (name, server) in [
+        ("Amsterdam · Reality", "192.0.2.1:443"),
+        ("Tokyo", "192.0.2.2:443"),
+    ] {
+        if let Some(profile) = status.profiles.iter_mut().find(|p| p.name == name) {
+            profile.server = server.into();
+            profile.auto_candidate = true;
+        }
+    }
 }
 
 pub(in crate::demo) fn request(status: &mut Status, request: &Request) -> Option<Response> {
     let node_link = |profile: &ProfileInfo| {
+        if profile.kind == "urltest" {
+            return None;
+        }
         let address = if profile.server.contains(':') {
             profile.server.as_str()
         } else {
@@ -59,6 +71,26 @@ pub(in crate::demo) fn request(status: &mut Status, request: &Request) -> Option
             })
         }
         Request::Preview { .. } => Some(imported(1, 0)),
+        Request::CreateAutoProfile { name, profiles } => {
+            if status.profiles.iter().any(|profile| &profile.name == name) {
+                return Some(Response::Error { message: core_ipc::tf!("профиль «{}» уже есть", name) });
+            }
+            let selected = profiles.iter().collect::<std::collections::HashSet<_>>();
+            if name.is_empty()
+                || selected.len() != profiles.len()
+                || selected.len() < 2
+                || selected.iter().any(|name| !status.profiles.iter().any(|p| p.auto_candidate && &p.name == *name))
+            {
+                return Some(Response::Error { message: core_ipc::t("выберите минимум два разных профиля для автоподбора") });
+            }
+            status.profiles.push(ProfileInfo {
+                name: name.clone(),
+                kind: "urltest".into(),
+                server: profiles.join(", "),
+                ..ProfileInfo::default()
+            });
+            Some(Response::Done)
+        }
         Request::AddProfile { link } => {
             if status.subscriptions.iter().any(|sub| &sub.url == link) {
                 status.refreshed_at = Some(chrono::Utc::now().timestamp().max(0) as u64);

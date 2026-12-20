@@ -565,6 +565,8 @@ pub enum Request {
     /// не по первому префиксу всего текста: пока смотрели на первый, вставка из
     /// двух адресов уезжала в `fetch` целиком, вместе с переносом строки.
     AddProfile { link: String },
+    /// Создать профиль с автоподбором из сохранённых профилей по их именам.
+    CreateAutoProfile { name: String, profiles: Vec<String> },
     /// Узел профиля — тем же текстом, каким его принимает `AddProfile`, и по
     /// возможности ссылкой. Отдельным запросом, а не полем в статусе: узлов
     /// бывают сотни, а статус окно опрашивает каждые две секунды. Спрашивают
@@ -846,6 +848,9 @@ pub struct ProfileInfo {
     /// узла TLS, окно не знает, узла целиком у него нет.
     #[serde(default)]
     pub plain: bool,
+    /// Узел можно включить в профиль с автоподбором.
+    #[serde(default)]
+    pub auto_candidate: bool,
     /// Отмечен ли профиль звёздочкой. Помнит это служба, а не окно: подписка на
     /// сотню узлов — это сотня строк, среди которых человек пользуется тремя, и
     /// на второй машине они те же самые. Порядок сортировки окно помнит у себя
@@ -1473,6 +1478,7 @@ mod tests {
             Request::Discover { env: BTreeMap::new() },
             Request::Icon { path: r"C:\app.exe".into() },
             Request::AddProfile { link: "vless://u@a.com:443".into() },
+            Request::CreateAutoProfile { name: "auto".into(), profiles: vec!["one".into(), "two".into()] },
             Request::ProfileNode { name: "myvpn".into() },
             Request::SingboxLog,
             Request::EditProfile { name: "myvpn".into(), rename: "дом".into(), node: "{\"type\":\"vless\"}".into() },
@@ -1559,6 +1565,7 @@ mod tests {
                     kind: "vless".into(),
                     server: "a.com:443".into(),
                     plain: true,
+                    auto_candidate: false,
                     favorite: true,
                 }],
                 testing: Some(TestRun {

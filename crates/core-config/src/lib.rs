@@ -15,6 +15,9 @@ use url::Url;
 
 pub type Node = Value;
 
+const URLTEST_PROFILE: &str = "vless-urltest";
+const URLTEST_TAG: &str = "auto";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Profile {
     pub name: String,
@@ -229,6 +232,11 @@ fn bare_proxy(line: &str) -> Option<String> {
 /// Живёт здесь, а не в службе: где у узла лежит адрес, знает разбор. У
 /// WireGuard это первый пир, у остальных `server`/`server_port`.
 pub fn describe(node: &Value) -> (String, String) {
+    if node["type"] == URLTEST_PROFILE {
+        let members = node["members"].as_array().into_iter().flatten()
+            .filter_map(|member| member["tag"].as_str()).collect::<Vec<_>>().join(", ");
+        return ("urltest".into(), members);
+    }
     let kind = node["type"].as_str().unwrap_or_default().to_string();
     let (host, port) = match node["server"].as_str() {
         Some(host) => (host, node["server_port"].as_u64()),
@@ -284,6 +292,206 @@ fn from_json(text: &str) -> Result<Profile, String> {
         _ => format!("{kind}-{}", node["server"].as_str().unwrap_or("узел")),
     };
     Ok(Profile { name, node })
+}
+
+fn reserved_urltest_tag(tag: &str) -> bool {
+    matches!(tag, "" | "proxy" | URLTEST_TAG | "bypass")
+}
+
+fn urltest_group(members: Vec<Node>) -> Node {
+    json!({ "type": URLTEST_PROFILE, "members": members })
+}
+
+pub fn supports_urltest(node: &Node) -> bool {
+    saved_urltest_member(node, "member").is_some()
+}
+
+/// Собрать самостоятельный профиль из сохранённых узлов, с именами профилей
+/// в списке ручного выбора selector.
+pub fn urltest_from_profiles<'a>(
+    profiles: impl IntoIterator<Item = (&'a str, &'a Node)>,
+) -> Result<Node, String> {
+    let mut names = std::collections::BTreeSet::new();
+    let mut members = Vec::new();
+    for (name, node) in profiles {
+        if !names.insert(name) {
+            return Err(t("выберите минимум два разных профиля для автоподбора"));
+        }
+        // Экранируем служебные теги и сам префикс, чтобы разные имена
+        // оставались разными тегами.
+        let tag = if reserved_urltest_tag(name) || name.starts_with('·') {
+            format!("·{name}")
+        } else {
+            name.to_owned()
+        };
+        let member = saved_urltest_member(node, &tag)
+            .ok_or_else(|| tf!("профиль «{}» не подходит для автоподбора", name))?;
+        members.push(member);
+    }
+    if members.len() < 2 {
+        return Err(t("выберите минимум два разных профиля для автоподбора"));
+    }
+    Ok(urltest_group(members))
+}
+
+fn saved_urltest_member(node: &Node, tag: &str) -> Option<Node> {
+    let member = urltest_member(node, tag)?;
+    // Группа принимает только проверенные поля. Отклоняем профиль, если
+    // при сборке потеряются его параметры подключения.
+    let mut source = node.as_object()?.clone();
+    source.remove("tag");
+    source.remove("connect_timeout");
+    if source.get("multiplex") == Some(&json!({ "enabled": false })) {
+        source.remove("multiplex");
+    }
+    if source.get("flow").is_some_and(|flow| flow == "") {
+        source.remove("flow");
+    }
+    contains_fields(&member, &Value::Object(source)).then_some(member)
+}
+
+fn contains_fields(value: &Value, source: &Value) -> bool {
+    match source.as_object() {
+        Some(fields) => fields.iter().all(|(key, field)| contains_fields(&value[key], field)),
+        None => value == source,
+    }
+}
+
+/// Пересборка одного члена автоподбора по классу узла. Общее для всех классов
+/// проверяется до `match`: сервер — адрес, а
+/// не имя (иначе первый же разрыв связи нечем объяснить), порт настоящий,
+/// мультиплекс выключен, TLS включён. Класс решает, чем узел отличается, и
+/// собирает узел заново — с тем же полем, что и импорт, чтобы «правка» не
+/// превращала рабочий узел в другой.
+fn urltest_member(node: &Value, tag: &str) -> Option<Value> {
+    let server = node["server"].as_str()?;
+    let port = u16::try_from(node["server_port"].as_u64()?).ok()?;
+    if server.parse::<std::net::IpAddr>().is_err()
+        || port == 0
+        || node["multiplex"]["enabled"] == true
+        || node["tls"]["enabled"] != true
+    {
+        return None;
+    }
+    match node["type"].as_str()? {
+        // Сегодняшний класс: Vision поверх Reality, без транспорта.
+        "vless" => {
+            let uuid = node["uuid"].as_str().filter(|value| !value.is_empty())?;
+            let transport = &node["transport"];
+            let vision = node["flow"] == "xtls-rprx-vision" && transport.is_null();
+            let bridged = matches!(transport["type"].as_str(), Some("http" | "httpupgrade" | "grpc"))
+                && (node["flow"].is_null() || node["flow"] == "");
+            if !vision && !bridged {
+                return None;
+            }
+            let mut out = json!({
+                "type": "vless", "tag": tag, "server": server, "server_port": port,
+                "uuid": uuid, "connect_timeout": "5s", "tls": reality_tls(node)?,
+            });
+            if vision {
+                out["flow"] = json!("xtls-rprx-vision");
+            } else {
+                out["transport"] = transport.clone();
+            }
+            if let Some(encoding) = node["packet_encoding"].as_str() {
+                out["packet_encoding"] = json!(encoding);
+            }
+            Some(out)
+        }
+        // VMess без Reality — legacy-шифрование без прямой секретности; Xray 26
+        // и сам предупреждает, что скоро выпилит его. `auto` у sing-box даёт
+        // UNKNOWN, которого сервер не знает, поэтому умолчание здесь `auto`
+        // только для чтения: собираем ровно то, что названо.
+        "vmess" => {
+            let uuid = node["uuid"].as_str().filter(|value| !value.is_empty())?;
+            let security = node["security"].as_str().unwrap_or("auto");
+            if !["auto", "aes-128-gcm", "chacha20-poly1305"].contains(&security) {
+                return None;
+            }
+            let mut out = json!({
+                "type": "vmess", "tag": tag, "server": server, "server_port": port,
+                "uuid": uuid, "security": security,
+                "alter_id": node["alter_id"].as_u64().unwrap_or(0),
+                "connect_timeout": "5s", "tls": reality_tls(node)?,
+            });
+            if let Some(encoding) = node["packet_encoding"].as_str() {
+                out["packet_encoding"] = json!(encoding);
+            }
+            if node["transport"].is_object() {
+                out["transport"] = node["transport"].clone();
+            }
+            Some(out)
+        }
+        "trojan" => {
+            let password = node["password"].as_str().filter(|value| !value.is_empty())?;
+            let mut out = json!({
+                "type": "trojan", "tag": tag, "server": server, "server_port": port,
+                "password": password, "connect_timeout": "5s", "tls": reality_tls(node)?,
+            });
+            if node["transport"].is_object() {
+                out["transport"] = node["transport"].clone();
+            }
+            Some(out)
+        }
+        // Hysteria2 бывает только TLS, и самоподписанный сертификат здесь
+        // норма: сервер чужой, доверять удостоверению некому. Поэтому либо
+        // пин публичного ключа, либо проверка по имени — но не `insecure`
+        // без пина, иначе канал шифруется «в никуда».
+        "hysteria2" => {
+            let password = node["password"].as_str().filter(|value| !value.is_empty())?;
+            let tls = &node["tls"];
+            let pin = tls["certificate_public_key_sha256"].as_str().filter(|value| !value.is_empty());
+            if tls["insecure"] == true && pin.is_none() {
+                return None;
+            }
+            let mut cert = Map::new();
+            cert.insert("enabled".into(), json!(true));
+            if let Some(sni) = tls["server_name"].as_str().filter(|value| !value.is_empty()) {
+                cert.insert("server_name".into(), json!(sni));
+            }
+            if tls["insecure"] == true {
+                cert.insert("insecure".into(), json!(true));
+            }
+            if let Some(pin) = pin {
+                cert.insert("certificate_public_key_sha256".into(), json!(pin));
+            }
+            if tls["alpn"].is_array() {
+                cert.insert("alpn".into(), tls["alpn"].clone());
+            }
+            if tls["utls"].is_object() {
+                cert.insert("utls".into(), tls["utls"].clone());
+            }
+            let mut out = json!({
+                "type": "hysteria2", "tag": tag, "server": server, "server_port": port,
+                "password": password, "connect_timeout": "5s", "tls": Value::Object(cert),
+            });
+            if node["obfs"].is_object() {
+                out["obfs"] = node["obfs"].clone();
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// TLS-половина узла с Reality. Одна на VLESS, VMess и Trojan: класс меняет
+/// только протокол поверх, проверка сервера у них общая.
+fn reality_tls(node: &Value) -> Option<Value> {
+    let tls = &node["tls"];
+    let utls = &tls["utls"];
+    let reality = &tls["reality"];
+    if reality["enabled"] != true || utls["enabled"] != true {
+        return None;
+    }
+    let sni = tls["server_name"].as_str().filter(|value| !value.is_empty())?;
+    let fingerprint = utls["fingerprint"].as_str()?;
+    let public_key = reality["public_key"].as_str().filter(|value| !value.is_empty())?;
+    let short_id = reality["short_id"].as_str()?;
+    Some(json!({
+        "enabled": true, "server_name": sni,
+        "utls": { "enabled": true, "fingerprint": fingerprint },
+        "reality": { "enabled": true, "public_key": public_key, "short_id": short_id },
+    }))
 }
 
 // --- разбор общей части ссылки -------------------------------------------

@@ -7,6 +7,8 @@ const PASTE: &str = "profiles-import";
 const NAME: &str = "profiles-name";
 const SUB_URL: &str = "profiles-sub-url";
 const NODE: &str = "profiles-node";
+const AUTO_NAME: &str = "profiles-auto-name";
+const AUTO_SEARCH: &str = "profiles-auto-search";
 
 #[derive(Default)]
 pub(super) struct State {
@@ -33,7 +35,7 @@ pub(super) struct State {
     import_note: Option<(String, bool)>,
     import_editing: bool,
     preview: Option<String>,
-    import_session: u64,
+    overlay_session: u64,
     editing: Option<(String, String)>,
     node_load_id: u64,
     editor_id: u64,
@@ -54,6 +56,7 @@ impl State {
             Some(Overlay::Import) if self.preview.is_some() => "preview",
             Some(Overlay::Import) if self.import_editing => "import-edit",
             Some(Overlay::Import) => "import",
+            Some(Overlay::AutoProfile { .. }) => "auto-profile",
             Some(Overlay::Qr(_)) => "qr",
             Some(_) => "dialog",
             None if self.menu.is_some() => "menu",
@@ -126,6 +129,10 @@ impl Item {
 #[derive(Clone)]
 enum Overlay {
     Import,
+    AutoProfile {
+        selected: Vec<String>,
+        error: Option<String>,
+    },
     Qr(String),
     EditSubscription,
     Remove {
@@ -184,7 +191,7 @@ impl Shell {
         })
     }
 
-    fn profile_close_overlay(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+    fn profile_dismiss_overlay(&mut self) {
         match self.profiles.overlay.take() {
             Some(Overlay::Import) => {
                 self.inputs.remove(PASTE);
@@ -198,8 +205,16 @@ impl Shell {
                 self.inputs.remove(NAME);
                 self.inputs.remove(SUB_URL);
             }
+            Some(Overlay::AutoProfile { .. }) => {
+                self.inputs.remove(AUTO_NAME);
+                self.inputs.remove(AUTO_SEARCH);
+            }
             _ => {}
         }
+    }
+
+    fn profile_close_overlay(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        self.profile_dismiss_overlay();
         self.focus.focus(win, cx);
         cx.notify();
     }
@@ -218,7 +233,7 @@ impl Shell {
     }
 
     fn profile_import_open(&mut self, value: String, win: &mut Window, cx: &mut Context<Self>) {
-        self.profiles.import_session = self.profiles.import_session.wrapping_add(1);
+        self.profiles.overlay_session = self.profiles.overlay_session.wrapping_add(1);
         self.profiles.overlay = Some(Overlay::Import);
         self.profiles.import_editing = false;
         self.profiles.import_note = None;
@@ -226,6 +241,62 @@ impl Shell {
         self.set_value(PASTE, value, cx);
         self.focus_input(PASTE, win, cx);
         cx.notify();
+    }
+
+    fn profile_open_auto(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        self.profile_dismiss_overlay();
+        self.profiles.overlay_session = self.profiles.overlay_session.wrapping_add(1);
+        self.profiles.overlay = Some(Overlay::AutoProfile {
+            selected: Vec::new(),
+            error: None,
+        });
+        self.focus_input(AUTO_NAME, win, cx);
+        cx.notify();
+    }
+
+    fn profile_auto_candidates(&self) -> impl Iterator<Item = &ProfileInfo> {
+        self.status
+            .iter()
+            .flat_map(|status| &status.profiles)
+            .filter(|profile| profile.auto_candidate)
+    }
+
+    fn profile_auto_sources(&self, selected: &[String]) -> Vec<String> {
+        let candidates: HashSet<_> = self.profile_auto_candidates().map(|profile| &profile.name).collect();
+        selected.iter().filter(|name| candidates.contains(name)).cloned().collect()
+    }
+
+    fn profile_save_auto(&mut self, cx: &mut Context<Self>) {
+        let Some(Overlay::AutoProfile { selected, .. }) = &self.profiles.overlay else {
+            return;
+        };
+        let name = self.value(AUTO_NAME, cx).trim().to_owned();
+        let profiles = self.profile_auto_sources(selected);
+        if self.busy > 0 || name.is_empty() || profiles.len() < 2 {
+            return;
+        }
+        if let Some(Overlay::AutoProfile { error, .. }) = &mut self.profiles.overlay {
+            *error = None;
+        }
+        let session = self.profiles.overlay_session;
+        self.act_local(Request::CreateAutoProfile { name, profiles }, cx, move |this, reply, _| {
+            if session != this.profiles.overlay_session
+                || !matches!(this.profiles.overlay, Some(Overlay::AutoProfile { .. }))
+            {
+                return;
+            }
+            let message = match reply {
+                Some(Response::Done) => {
+                    this.profile_dismiss_overlay();
+                    return;
+                }
+                Some(Response::Error { message }) => message,
+                _ => this.t("serviceDown"),
+            };
+            if let Some(Overlay::AutoProfile { error, .. }) = &mut this.profiles.overlay {
+                *error = Some(message);
+            }
+        });
     }
 
     fn profile_action(&mut self, action: Action, win: &mut Window, cx: &mut Context<Self>) {
@@ -2328,7 +2399,7 @@ impl Shell {
         }
         self.profiles.import_note = None;
         self.profiles.preview = None;
-        let session = self.profiles.import_session;
+        let session = self.profiles.overlay_session;
         let req = if preview {
             Request::Preview { link: link.clone() }
         } else {
@@ -2336,7 +2407,7 @@ impl Shell {
         };
         self.act_then(req, cx, move |this, reply, cx| {
             if !matches!(this.profiles.overlay, Some(Overlay::Import))
-                || this.profiles.import_session != session
+                || this.profiles.overlay_session != session
                 || this.value(PASTE, cx).trim() != link
             {
                 return;
@@ -2383,7 +2454,7 @@ impl Shell {
         if self.demo && !demo::profile_audit() {
             return;
         }
-        let session = self.profiles.import_session;
+        let session = self.profiles.overlay_session;
         let result = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -2393,7 +2464,7 @@ impl Shell {
         cx.spawn(async move |entity, cx| {
             let result = result.await;
             let _ = entity.update(cx, |this, cx| {
-                if this.profiles.import_session != session
+                if this.profiles.overlay_session != session
                     || !matches!(this.profiles.overlay, Some(Overlay::Import))
                 {
                     return;
@@ -2418,7 +2489,7 @@ impl Shell {
         if self.demo && !demo::profile_audit() {
             return;
         }
-        let session = self.profiles.import_session;
+        let session = self.profiles.overlay_session;
         cx.spawn(async move |entity, cx| {
             let text = cx
                 .background_executor()
@@ -2432,7 +2503,7 @@ impl Shell {
                 .await;
             let _ = entity.update(cx, |this, cx| {
                 if !matches!(this.profiles.overlay, Some(Overlay::Import))
-                    || this.profiles.import_session != session
+                    || this.profiles.overlay_session != session
                 {
                     return;
                 }
@@ -2542,6 +2613,103 @@ impl Shell {
             .into_any_element()
     }
 
+    fn profile_auto_overlay(
+        &mut self,
+        selected: &[String],
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let candidates = self.profile_auto_candidates().cloned().collect::<Vec<_>>();
+        let sources = self.profile_auto_sources(selected);
+        let query = self.value(AUTO_SEARCH, cx).trim().to_lowercase();
+        let name = self.input(AUTO_NAME, self.t("editName"), cx);
+        let disabled =
+            self.busy > 0 || self.value(AUTO_NAME, cx).trim().is_empty() || sources.len() < 2;
+        let hint = if candidates.len() < 2 {
+            "autoProfilesMissing"
+        } else {
+            "autoProfilesHint"
+        };
+        let mut body = col()
+            .gap(px(8.))
+            .child(name)
+            .child(div().text_size(px(12.)).text_color(self.p.muted).child(self.t(hint)));
+        if candidates.len() > 8 || !query.is_empty() {
+            body = body.child(self.input(AUTO_SEARCH, self.t("searchProfiles"), cx));
+        }
+        let mut list = col()
+            .id("profiles-auto-sources")
+            .max_h(px((self.height * 0.38).clamp(92., 256.)))
+            .overflow_y_scroll();
+        let mut shown = 0;
+        let palette = self.p;
+        for profile in candidates {
+            if !profile.name.to_lowercase().contains(&query)
+                && !profile.server.to_lowercase().contains(&query)
+            {
+                continue;
+            }
+            shown += 1;
+            let name = profile.name;
+            let picked = sources.contains(&name);
+            list = list.child(
+                row()
+                    .id(format!("profiles-auto-source-{name}"))
+                    .tab_index(0)
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(move |el| el.bg(palette.hover))
+                    .focus_visible(move |el| el.bg(palette.hover))
+                    .child(self.check(picked))
+                    .child(
+                        col().min_w_0()
+                            .child(div().truncate().text_size(px(13.)).child(name.clone()))
+                            .child(div().truncate().text_size(px(12.)).text_color(self.p.muted).child(profile.server)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.busy > 0 {
+                            return;
+                        }
+                        if let Some(Overlay::AutoProfile { selected, .. }) = &mut this.profiles.overlay {
+                            if let Some(index) = selected.iter().position(|source| source == &name) {
+                                selected.remove(index);
+                            } else {
+                                selected.push(name.clone());
+                            }
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        if shown == 0 && !query.is_empty() {
+            list = list.child(div().text_size(px(12.)).text_color(self.p.muted).child(self.t("autoProfilesNoMatches")));
+        }
+        let footer = row()
+            .gap(px(8.))
+            .child(
+                div().flex_1().text_size(px(12.)).text_color(self.p.muted)
+                    .when(!sources.is_empty(), |el| el.child(self.tr("autoProfilesSelected", &[&sources.len()]))),
+            )
+            .child(
+                self.btn("profiles-auto-cancel", self.t("cancel"), false)
+                    .tab_index(0)
+                    .on_click(cx.listener(|this, _, win, cx| this.profile_close_overlay(win, cx))),
+            )
+            .child(
+                self.btn("profiles-auto-save", self.t("save"), true)
+                    .tab_index(0)
+                    .when(disabled, |el| el.opacity(0.5))
+                    .on_click(cx.listener(|this, _, _, cx| this.profile_save_auto(cx))),
+            );
+        body = body.child(list).when_some(error, |el, error| {
+            el.child(div().text_size(px(12.)).text_color(self.p.fault).child(error))
+        });
+        self.profile_modal(self.t("createAutoProfile"), body.child(footer), cx)
+    }
+
     pub(super) fn profiles_overlay(
         &mut self,
         win: &mut Window,
@@ -2642,7 +2810,23 @@ impl Shell {
                             .child(sniffed),
                     );
                 }
+                if value.trim().is_empty()
+                    && self.status.as_ref().is_some_and(|status| !status.profiles.is_empty())
+                {
+                    body = body.child(
+                        row()
+                            .border_t_1()
+                            .border_color(self.p.edge)
+                            .pt(px(8.))
+                            .child(self.btn("profiles-create-auto", self.t("createAutoProfile"), false)
+                                .tab_index(0)
+                                .on_click(cx.listener(|this, _, win, cx| this.profile_open_auto(win, cx)))),
+                    );
+                }
                 Some(self.profile_modal(self.t("importLink"), body, cx))
+            }
+            Some(Overlay::AutoProfile { selected, error }) => {
+                Some(self.profile_auto_overlay(&selected, error, cx))
             }
             Some(Overlay::Qr(link)) => {
                 let mut body = col().items_center().gap(px(12.));
@@ -2897,6 +3081,13 @@ impl Shell {
         if matches!(self.profiles.overlay, Some(Overlay::EditSubscription)) {
             if key == "enter" && matches!(focused.as_deref(), Some(NAME | SUB_URL)) {
                 self.profile_rename(cx);
+                return true;
+            }
+            return false;
+        }
+        if matches!(self.profiles.overlay, Some(Overlay::AutoProfile { .. })) {
+            if key == "enter" && focused.as_deref() == Some(AUTO_NAME) {
+                self.profile_save_auto(cx);
                 return true;
             }
             return false;

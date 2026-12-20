@@ -1720,7 +1720,14 @@ fn profiles_of(profiles: &BTreeMap<String, Value>, favorites: &BTreeSet<String>)
         .iter()
         .map(|(name, node)| {
             let (kind, server) = core_config::describe(node);
-            ProfileInfo { favorite: favorites.contains(name), name: name.clone(), kind, server, plain: core_config::plain(node) }
+            ProfileInfo {
+                favorite: favorites.contains(name),
+                name: name.clone(),
+                kind,
+                server,
+                plain: core_config::plain(node),
+                auto_candidate: core_config::supports_urltest(node),
+            }
         })
         .collect()
 }
@@ -2021,6 +2028,29 @@ fn add_profiles(s: &mut Service, batch: core_config::Batch) -> Tally {
     });
     s.save();
     tally
+}
+
+fn create_auto_profile(s: &mut Service, name: &str, profiles: &[String]) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(t("укажите имя профиля с автоподбором"));
+    }
+    if s.profiles.contains_key(name) {
+        return Err(tf!("профиль «{}» уже есть", name));
+    }
+    let sources = profiles
+        .iter()
+        .map(|source| {
+            s.profiles.get(source)
+                .map(|node| (source.as_str(), node))
+                .ok_or_else(|| tf!("нет профиля «{}»", source))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let node = core_config::urltest_from_profiles(sources)?;
+    s.profiles.insert(name.into(), node);
+    s.log(tf!("создан профиль с автоподбором «{}»", name));
+    s.save();
+    Ok(())
 }
 
 /// Правка профиля: имя, узел или то и другое разом. Одной командой, потому что
@@ -2977,6 +3007,10 @@ fn handle(svc: &Mutex<Service>, req: Request) -> Response {
             export_links(&nodes)
         }
         Request::RemoveProfiles { names } => remove_profiles(&mut s, &names),
+        Request::CreateAutoProfile { name, profiles } => match create_auto_profile(&mut s, &name, &profiles) {
+            Ok(()) => Response::Done,
+            Err(message) => Response::Error { message },
+        },
         Request::EditProfile { name, rename, node } => edit_profile(&mut s, &name, &rename, &node),
         Request::SetBypass { rules } => set_bypass(&mut s, &rules),
         Request::SetOrder { profiles, subscriptions } => {
@@ -5405,6 +5439,66 @@ mod tests {
         assert!(s.favorites.is_empty(), "профиля нет — и звезде висеть не на чем: {:?}", s.favorites);
     }
 
+    #[test]
+    fn an_auto_profile_uses_only_saved_compatible_nodes() {
+        let _state = scratch("pg-auto-profile-test");
+        let mut s = Service::load();
+        let vision = core_config::parse(
+            "vless://11111111-2222-3333-4444-555555555555@192.0.2.1:443?security=reality&pbk=AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE&sid=abcd&sni=example.test&flow=xtls-rprx-vision",
+        ).unwrap().node;
+        let hy2 = core_config::parse("hysteria2://test@192.0.2.2:443?sni=example.test").unwrap().node;
+        let mut detour = vision.clone();
+        detour["detour"] = json!("bypass");
+        s.profiles = BTreeMap::from([
+            ("auto".into(), vision.clone()),
+            ("·auto".into(), hy2.clone()),
+            ("detour".into(), detour),
+            ("direct".into(), json!({ "type": "direct" })),
+        ]);
+        let feed = "https://example.test/sub";
+        s.subscriptions.insert(feed.into(), vec!["·auto".into()]);
+        s.status.profile = Some("auto".into());
+        s.save();
+        let candidates: BTreeSet<_> = s.status.profiles.iter()
+            .filter(|profile| profile.auto_candidate)
+            .map(|profile| profile.name.as_str())
+            .collect();
+        assert_eq!(candidates, BTreeSet::from(["auto", "·auto"]));
+        let svc = Mutex::new(s);
+        let create = |name: &str, sources: &[&str]| handle(&svc, Request::CreateAutoProfile {
+            name: name.into(),
+            profiles: sources.iter().map(|source| (*source).into()).collect(),
+        });
+        for (name, sources) in [
+            ("", &["auto", "·auto"][..]),
+            ("auto", &["auto", "·auto"][..]),
+            ("New Auto", &["auto"][..]),
+            ("New Auto", &["auto", "auto"][..]),
+            ("New Auto", &["auto", "missing"][..]),
+            ("New Auto", &["auto", "direct"][..]),
+            ("New Auto", &["auto", "detour"][..]),
+        ] {
+            assert!(matches!(create(name, sources), Response::Error { .. }), "{name}: {sources:?}");
+        }
+        assert_eq!(lock(&svc).profiles.len(), 4);
+        assert!(matches!(create(" New Auto ", &["auto", "·auto"]), Response::Done));
+        assert!(matches!(create("Nested", &["auto", "New Auto"]), Response::Error { .. }));
+        let mut restored = Service::load();
+        assert_eq!(restored.status.profile.as_deref(), Some("auto"));
+        assert_eq!(restored.profiles["auto"], vision);
+        assert_eq!(restored.profiles["·auto"], hy2);
+        assert_eq!(restored.subscriptions[feed], ["·auto"]);
+        let group = restored.profiles["New Auto"].clone();
+        let cfg = core_tunnel::build_config(&group, &core_tunnel::Options::default());
+        assert_eq!(cfg["outbounds"][0]["default"], "auto");
+        assert_eq!(cfg["outbounds"][1]["outbounds"], json!(["·auto", "··auto"]));
+        assert_eq!(cfg["outbounds"][2]["packet_encoding"], "xudp");
+        assert_eq!(cfg["outbounds"][3]["tls"]["alpn"], json!(["h3"]));
+        restored.forget_profile("·auto");
+        restored.save();
+        assert_eq!(Service::load().profiles["New Auto"], group);
+    }
+
     /// Порядок, расставленный руками, сильнее звёздочки — и это единственное
     /// место, где два способа поднять строку наверх спорят.
     ///
@@ -5914,6 +6008,7 @@ fn changes_the_machine(req: &Request) -> bool {
         | Request::RemoveApp { .. }
         | Request::Discover { .. }
         | Request::AddProfile { .. }
+        | Request::CreateAutoProfile { .. }
         | Request::EditProfile { .. }
         | Request::RemoveProfile { .. }
         | Request::RemoveProfiles { .. }
