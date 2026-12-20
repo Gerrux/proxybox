@@ -94,6 +94,37 @@ pub fn discover(env: &BTreeMap<String, String>) -> Vec<Found> {
     found
 }
 
+/// Диск доступен, а сохранённый путь больше не указывает на файл.
+/// Отказ в доступе и недоступный диск не подтверждают удаление приложения.
+#[cfg(windows)]
+pub fn missing_on_fixed_drive(path: &Path) -> bool {
+    use std::io::ErrorKind;
+    use std::path::{Component, Prefix};
+    use windows::{
+        core::PCWSTR,
+        Win32::{Storage::FileSystem::GetDriveTypeW, System::WindowsProgramming::DRIVE_FIXED},
+    };
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(disk) | Prefix::VerbatimDisk(disk)) = prefix.kind() else {
+        return false;
+    };
+    if !path.is_absolute() {
+        return false;
+    }
+    let root = [u16::from(disk), b':' as u16, b'\\' as u16, 0];
+    // SAFETY: root is a null-terminated UTF-16 drive root.
+    if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
+        return false;
+    }
+    match path.metadata() {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) => error.kind() == ErrorKind::NotFound,
+    }
+}
+
 /// `vars` подменяет переменные окружения на время прохода: так один и тот же
 /// каталог раскрывается в профиль каждого пользователя по очереди.
 pub fn discover_from(apps: &[Known], vars: &[(&str, String)]) -> Vec<Found> {

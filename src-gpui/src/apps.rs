@@ -145,6 +145,33 @@ impl Shell {
         self.poll_connections(cx);
     }
 
+    fn open_app_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.demo {
+            return;
+        }
+        let task = cx.background_spawn(async move {
+            let path = std::path::Path::new(&path);
+            let Some(folder) = path.parent().filter(|parent| parent.is_absolute()) else {
+                return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+            };
+            if !folder.metadata()?.is_dir() {
+                return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
+            }
+            Ok(folder.to_path_buf())
+        });
+        cx.spawn(async move |entity, cx| {
+            let result = task.await;
+            let _ = entity.update(cx, |s, cx| match result {
+                Ok(folder) => cx.open_with_system(&folder),
+                Err(error) => {
+                    s.error = Some(core_ipc::tf!("не удалось открыть каталог: {}", error));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn danger_close(&self, id: String, label: String) -> Stateful<Div> {
         let p = self.p;
         row()
@@ -370,6 +397,7 @@ impl Shell {
         let p = self.p;
         let path = app.path;
         let path_toggle = path.clone();
+        let folder_path = path.clone();
         let checked = self
             .apps
             .pending
@@ -452,6 +480,16 @@ impl Shell {
             )))
             .child(label)
             .child(
+                self.ib(
+                    format!("app-folder-{index}"),
+                    "folder",
+                    self.t("openAppFolder"),
+                )
+                .on_click(
+                    cx.listener(move |s, _, _, cx| s.open_app_folder(folder_path.clone(), cx)),
+                ),
+            )
+            .child(
                 self.danger_close(
                     format!("remove-app-{index}"),
                     self.tr("removeApp", &[&name]),
@@ -516,13 +554,14 @@ impl Shell {
                     self.t(if self.apps.finding {
                         "searching"
                     } else {
-                        "discover"
+                        "refreshAppList"
                     }),
                     false,
                 )
                 .bg(gpui::transparent_black())
                 .border_0()
                 .text_color(p.muted)
+                .tooltip(tip(self.t("refreshAppListHint")))
                 .when(self.busy > 0, |d| d.opacity(0.4).tab_stop(false))
                 .when(self.busy == 0, |d| {
                     d.on_click(cx.listener(|s, _, _, cx| {
@@ -534,6 +573,14 @@ impl Shell {
                             cx,
                             |s, _, cx| {
                                 s.apps.finding = false;
+                                if let Some(status) = &s.status {
+                                    let paths: std::collections::HashSet<_> =
+                                        status.apps.iter().map(|app| app.path.as_str()).collect();
+                                    s.apps
+                                        .pending
+                                        .retain(|path, _| paths.contains(path.as_str()));
+                                    s.apps.icons.retain(|path, _| paths.contains(path.as_str()));
+                                }
                                 cx.notify();
                             },
                         );
