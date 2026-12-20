@@ -47,7 +47,8 @@
       "binaries/sing-box"
     ],
     "resources": [
-      "binaries/LICENSE-sing-box.txt"
+      "binaries/LICENSE-sing-box.txt",
+      "../crates/core-apps/assets/browser-icons/LICENSE-browser-icons.txt"
     ],
     "windows": {
       "nsis": {

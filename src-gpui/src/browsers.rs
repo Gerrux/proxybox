@@ -67,7 +67,15 @@ fn zone(code: &str) -> &'static str {
     }
 }
 
-use core_ipc::Engine;
+use core_ipc::{BrowserWindowIcon, Engine};
+
+const WINDOW_ICONS: &[(BrowserWindowIcon, &str)] = &[
+    (BrowserWindowIcon::Lucide, "Lucide"),
+    (BrowserWindowIcon::Compass, "🧭 Twemoji"),
+    (BrowserWindowIcon::Pencil, "✏️ Twemoji"),
+    (BrowserWindowIcon::Rocket, "🚀 Twemoji"),
+    (BrowserWindowIcon::Sparkles, "✨ Twemoji"),
+];
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -347,6 +355,7 @@ impl Shell {
                         profile.ua,
                         profile.lang,
                         color,
+                        profile.window_icon,
                         profile.ephemeral,
                         engine(profile.engine).into(),
                         profile.timezone,
@@ -1030,6 +1039,11 @@ impl Shell {
         let profile = self.browsers.draft.as_mut().unwrap();
         match field {
             "node" => profile.node = value.into(),
+            "window-icon" => {
+                if let Some((icon, _)) = WINDOW_ICONS.iter().find(|(icon, _)| icon.as_str() == value) {
+                    profile.window_icon = *icon;
+                }
+            }
             "engine" => {
                 profile.engine = match value {
                     "firefox" => Engine::Firefox,
@@ -1305,6 +1319,19 @@ impl Shell {
             true,
             cx,
         );
+        let window_icon_select = (profile.engine == Engine::Helium).then(|| {
+            self.browser_select(
+                "window-icon",
+                profile.window_icon.as_str(),
+                WINDOW_ICONS
+                    .iter()
+                    .map(|(icon, label)| (icon.as_str().into(), (*label).into()))
+                    .collect(),
+                String::new(),
+                true,
+                cx,
+            )
+        });
         let title_tools = self
             .btn("browser-close-editor", self.t("browserCancel"), false)
             .border_0()
@@ -1365,6 +1392,9 @@ impl Shell {
                 }),
                 engine_select,
             ))
+            .when_some(window_icon_select, |d, select| {
+                d.child(self.browser_field("tag", "browserWindowIcon", String::new(), select))
+            })
             .when(profile.engine != Engine::Helium, |d| d.child(self.browser_toggle(
                 "browser-compatible",
                 profile.compatibility,

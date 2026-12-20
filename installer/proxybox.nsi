@@ -147,6 +147,7 @@ Section Install
   File "${PAYLOAD}\sing-box.exe"
   SetOutPath "$INSTDIR\binaries"
   File "${PAYLOAD}\LICENSE-sing-box.txt"
+  File "${PAYLOAD}\LICENSE-browser-icons.txt"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -272,6 +273,7 @@ Section Uninstall
   Delete "$INSTDIR\proxybox.exe"
   Delete "$INSTDIR\sing-box.exe"
   Delete "$INSTDIR\binaries\LICENSE-sing-box.txt"
+  Delete "$INSTDIR\binaries\LICENSE-browser-icons.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR\binaries"
   RMDir "$INSTDIR"

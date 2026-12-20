@@ -92,6 +92,7 @@ const RU = {
   browserRandomHint: "Случайная версия Chrome на этой же платформе",
   browserIcon: "Картинка профиля",
   browserIconHint: "Нажмите, чтобы перекатить картинку",
+  browserWindowIcon: "Значок окна",
   browserMismatch: (real: string) =>
     `Sec-CH-UA и navigator.platform подменяются вместе со строкой, но шрифты, отрисовка и WebGL остаются от «${real}»: сайт, который сличает их со строкой, увидит расхождение.`,
   browserUa: "user-agent — пусто, значит настоящий",
@@ -622,6 +623,7 @@ const EN: typeof RU = {
   browserRandomHint: "A random Chrome version on the same platform",
   browserIcon: "Profile picture",
   browserIconHint: "Click to roll a new picture",
+  browserWindowIcon: "Window icon",
   browserMismatch: (real: string) =>
     `Sec-CH-UA and navigator.platform change along with the string, but fonts, rendering and WebGL stay those of "${real}": a site that cross-checks them sees the mismatch.`,
   browserUa: "user-agent — empty means the real one",
@@ -1128,6 +1130,7 @@ const FA: typeof RU = {
   browserRandomHint: "نسخهٔ تصادفی کروم روی همین سکو",
   browserIcon: "تصویر پروفایل",
   browserIconHint: "برای گرداندن تصویر کلیک کنید",
+  browserWindowIcon: "نماد پنجره",
   browserMismatch: (real: string) =>
     `Sec-CH-UA و navigator.platform همراه رشته عوض می‌شوند، ولی فونت‌ها، رندر و WebGL از «${real}» می‌مانند: سایتی که آن‌ها را با رشته می‌سنجد، ناهمخوانی را می‌بیند.`,
   browserUa: "user-agent — خالی یعنی واقعی",
@@ -1638,6 +1641,7 @@ const ZH: typeof RU = {
   browserRandomHint: "同一平台上的随机 Chrome 版本",
   browserIcon: "配置头像",
   browserIconHint: "点击可换一张图",
+  browserWindowIcon: "窗口图标",
   browserMismatch: (real: string) =>
     `Sec-CH-UA 和 navigator.platform 会随字符串一起替换，但字体、渲染和 WebGL 仍来自“${real}”：比对它们的网站会看出不一致。`,
   browserUa: "user-agent — 留空即真实值",
@@ -2141,6 +2145,7 @@ const TR: typeof RU = {
   browserRandomHint: "Aynı platformda rastgele bir Chrome sürümü",
   browserIcon: "Profil resmi",
   browserIconHint: "Resmi yenilemek için tıklayın",
+  browserWindowIcon: "Pencere simgesi",
   browserMismatch: (real: string) =>
     `Sec-CH-UA ve navigator.platform metinle birlikte değişir, ama yazı tipleri, çizim ve WebGL «${real}» olarak kalır: bunları metinle karşılaştıran bir site uyuşmazlığı görür.`,
   browserUa: "user-agent — boş ise gerçek olan",
@@ -2650,6 +2655,7 @@ const ID: typeof RU = {
   browserRandomHint: "Versi Chrome acak pada platform yang sama",
   browserIcon: "Gambar profil",
   browserIconHint: "Klik untuk mengganti gambar",
+  browserWindowIcon: "Ikon jendela",
   browserMismatch: (real: string) =>
     `Sec-CH-UA dan navigator.platform ikut berganti bersama teksnya, tetapi font, render, dan WebGL tetap milik «${real}»: situs yang mencocokkannya dengan teks akan melihat ketidakcocokan.`,
   browserUa: "user-agent — kosong berarti yang asli",
